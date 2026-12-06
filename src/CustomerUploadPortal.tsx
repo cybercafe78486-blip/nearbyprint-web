@@ -1241,14 +1241,27 @@ export default function CustomerUploadPortal() {
       }
 
       // 0B. Rate Limit Check (Max 3 pending jobs per client_session_id)
-      const { count: pendingCount, error: countErr } = await supabase
-        .from('print_jobs')
-        .select('id', { count: 'exact', head: true })
-        .eq('shop_unique_id', shopId)
-        .eq('status', 'pending')
-        .eq('client_session_id', clientSessionId)
+      // Uses SECURITY DEFINER RPC first so anon users never need SELECT access on print_jobs
+      let pendingCount = 0
+      const { data: rpcCount, error: rpcErr } = await supabase.rpc('count_pending_jobs_for_session', {
+        p_shop_id: shopId,
+        p_session_id: clientSessionId,
+      })
+      if (!rpcErr && typeof rpcCount === 'number') {
+        pendingCount = rpcCount
+      } else {
+        const { count: selectCount, error: countErr } = await supabase
+          .from('print_jobs')
+          .select('id', { count: 'exact', head: true })
+          .eq('shop_unique_id', shopId)
+          .eq('status', 'pending')
+          .eq('client_session_id', clientSessionId)
+        if (!countErr && typeof selectCount === 'number') {
+          pendingCount = selectCount
+        }
+      }
 
-      if (!countErr && (pendingCount ?? 0) >= 3) {
+      if (pendingCount >= 3) {
         alert('Rate limit reached: You already have 3 pending print jobs. Please wait for the shopkeeper to print or reject them.')
         setIsSubmitting(false)
         return

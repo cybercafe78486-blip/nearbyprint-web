@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button'
 import { Switch } from '@/components/ui/switch'
 import { Input } from '@/components/ui/input'
 import { invoke } from '@tauri-apps/api/core'
+import { getVersion } from '@tauri-apps/api/app'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { openPath, openUrl } from '@tauri-apps/plugin-opener'
 import { supabase, ShopRecord, CloudPrintJob, SupporterRecord, deleteTempDoc } from './supabaseClient'
@@ -172,6 +173,24 @@ function sanitizePublicUrl(_url: string | null | undefined): string {
   return PERMANENT_PUBLIC_URL
 }
 
+function safeDecodeFilename(raw: string): string {
+  try {
+    return decodeURIComponent(raw).replace(/[\x00-\x1f\x7f<>]/g, '')
+  } catch {
+    return raw.replace(/[\x00-\x1f\x7f<>]/g, '')
+  }
+}
+
+function isSafeHttpUrl(url?: string | null): boolean {
+  if (!url) return false
+  try {
+    const parsed = new URL(url)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 export default function App() {
   // Broadcast & network
   const [isBroadcasting, setIsBroadcasting] = useState(false)
@@ -268,10 +287,19 @@ export default function App() {
   const [copiedUpi, setCopiedUpi] = useState(false)
   const [qrImgError, setQrImgError] = useState(false)
   const [isRejectingAll, setIsRejectingAll] = useState(false)
-  const APP_VERSION = '0.1.0'
+  const [appVersion, setAppVersion] = useState<string>('0.2.0')
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'error'>('idle')
   const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string; name?: string } | null>(null)
   const [updateError, setUpdateError] = useState('')
+
+  useEffect(() => {
+    if (!isTauri) return
+    getVersion()
+      .then(v => {
+        if (v) setAppVersion(v)
+      })
+      .catch(() => {})
+  }, [])
 
   // Shop Owner Google Auth & Permanent Shop ID Lock
   const [authLoading, setAuthLoading] = useState(true)
@@ -448,6 +476,7 @@ export default function App() {
 
   // Supabase Direct Query + 3-Second Polling + Realtime Listener
   useEffect(() => {
+    if (!authSession?.user || needsShopSetup) return
     const activeShopId = (shopId || '').trim().toLowerCase()
     if (!activeShopId) {
       setSupabaseError('Shop ID is not configured. Please set your Shop ID in Settings or Edit Shop.')
@@ -484,7 +513,7 @@ export default function App() {
             return {
               id: `cloud_${cj.id}`,
               cloud_job_id: String(cj.id),
-              name: decodeURIComponent(fileName),
+              name: safeDecodeFilename(fileName),
               device: `Cloud: ${customerName}`,
               user: customerName,
               pages: 1,
@@ -577,7 +606,7 @@ export default function App() {
       clearInterval(pollInterval)
       supabase.removeChannel(channel)
     }
-  }, [shopId])
+  }, [shopId, authSession?.user?.id, needsShopSetup])
 
   // Supabase Auth Session + Load Shop by user_id
   useEffect(() => {
@@ -1320,26 +1349,30 @@ export default function App() {
         if (!tagRes.ok) throw new Error('Could not check releases')
         const tags = (await tagRes.json()) as Array<{ name: string }>
         if (!tags || tags.length === 0) {
-          setLatestRelease({ tag: `v${APP_VERSION}`, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
+          setLatestRelease({ tag: `v${appVersion}`, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
           setUpdateStatus('up-to-date')
           return
         }
         const latestTag = tags[0].name
         const cleanLatest = latestTag.replace(/^v/i, '')
         setLatestRelease({ tag: latestTag, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
-        setUpdateStatus(cleanLatest !== APP_VERSION ? 'available' : 'up-to-date')
+        const parseVer = (v: string) => v.split('.').map(n => parseInt(n, 10) || 0)
+        const [lMaj, lMin, lPat] = parseVer(cleanLatest)
+        const [cMaj, cMin, cPat] = parseVer(appVersion)
+        const isNewer = lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
+        setUpdateStatus(isNewer ? 'available' : 'up-to-date')
         return
       }
       if (!res.ok) throw new Error(`GitHub API error (${res.status})`)
       const data = await res.json()
-      const tag = String(data.tag_name || `v${APP_VERSION}`)
+      const tag = String(data.tag_name || `v${appVersion}`)
       const cleanLatest = tag.replace(/^v/i, '')
       const url = String(data.html_url || 'https://github.com/imnootan/nearbyprint-web/releases/latest')
       setLatestRelease({ tag, url, name: data.name })
 
       const parseVer = (v: string) => v.split('.').map(n => parseInt(n, 10) || 0)
       const [lMaj, lMin, lPat] = parseVer(cleanLatest)
-      const [cMaj, cMin, cPat] = parseVer(APP_VERSION)
+      const [cMaj, cMin, cPat] = parseVer(appVersion)
       const isNewer = lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
 
       setUpdateStatus(isNewer ? 'available' : 'up-to-date')
@@ -2106,10 +2139,10 @@ export default function App() {
                           >
                             <FileText className="w-6 h-6 text-foreground transition-opacity group-hover:opacity-75" />
                           </button>
-                        ) : job.file_url ? (
+                        ) : isSafeHttpUrl(job.file_url) ? (
                           <button
                             type="button"
-                            onClick={() => window.open(job.file_url, '_blank')}
+                            onClick={() => window.open(job.file_url, '_blank', 'noopener,noreferrer')}
                             title="View Cloud Document"
                             className="p-3 bg-indigo-500/10 text-indigo-500 rounded-xl shrink-0 cursor-pointer transition-all hover:scale-105"
                           >
@@ -2472,7 +2505,7 @@ export default function App() {
                   <div className="p-3.5 bg-indigo-500/10 border border-indigo-500/20 rounded-xl flex items-center justify-between">
                     <div>
                       <span className="font-bold text-indigo-500 text-xs block">Supabase SaaS Platform Status</span>
-                      <span className="text-[11px] text-muted-foreground">URL: https://xxabrfeoskaiwhldqhyc.supabase.co</span>
+                      <span className="text-[11px] text-muted-foreground">Connected to Supabase Cloud</span>
                     </div>
                     <span className="text-xs font-bold text-emerald-500 bg-emerald-500/15 px-2 py-0.5 rounded-full">
                       Connected 🟢
@@ -2792,11 +2825,12 @@ export default function App() {
                 </a>
               </div>
 
-              {/* Support NearbyPrint — Scan to Pay + Live Supporters */}
+              {/* Support / Donate NearbyPrint — Scan to Pay + Live Supporters */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-4 rounded-xl bg-muted/40 border border-border flex flex-col items-center text-center gap-2.5">
-                  <span className="text-xs font-bold text-foreground">
-                    Support NearbyPrint — Scan to Pay
+                  <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                    <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
+                    Donate / Support NearbyPrint
                   </span>
                   <div className="p-2 rounded-2xl bg-gradient-to-br from-indigo-500/15 via-white to-purple-500/15 border border-border shadow-md">
                     <div className="p-2 bg-white rounded-xl shadow-sm">
@@ -2877,7 +2911,7 @@ export default function App() {
                   <div>
                     <span className="font-bold text-foreground block">App Updates</span>
                     <span className="text-[11px] text-muted-foreground">
-                      Current Version: <span className="font-mono font-semibold text-foreground">v{APP_VERSION}</span>
+                      Current Version: <span className="font-mono font-semibold text-foreground">v{appVersion}</span>
                     </span>
                   </div>
                   <Button
@@ -2895,7 +2929,7 @@ export default function App() {
                 {updateStatus === 'up-to-date' && (
                   <div className="text-[11px] text-emerald-500 font-semibold flex items-center gap-1.5 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1.5 rounded-lg">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>You are on the latest version ({latestRelease?.tag || `v${APP_VERSION}`}).</span>
+                    <span>You are on the latest version ({latestRelease?.tag || `v${appVersion}`}).</span>
                   </div>
                 )}
 

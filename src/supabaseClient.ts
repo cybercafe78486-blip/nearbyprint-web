@@ -1,7 +1,11 @@
 import { createClient } from '@supabase/supabase-js'
 
-export const SUPABASE_URL = 'https://xxabrfeoskaiwhldqhyc.supabase.co'
-export const SUPABASE_KEY = 'sb_publishable_EPME-m5k1dF6n8atFFlpXQ_Dx4UVNtb'
+const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
+
+export const SUPABASE_URL =
+  env?.VITE_SUPABASE_URL?.trim() || 'https://xxabrfeoskaiwhldqhyc.supabase.co'
+export const SUPABASE_KEY =
+  env?.VITE_SUPABASE_ANON_KEY?.trim() || 'sb_publishable_EPME-m5k1dF6n8atFFlpXQ_Dx4UVNtb'
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {

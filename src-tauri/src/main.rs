@@ -1777,6 +1777,11 @@ fn print_image_windows(
 
     let file = path.to_string_lossy().replace('\'', "''");
     let printer_ps = printer.replace('\'', "''");
+    let title_ps: String = title
+        .replace('\'', "''")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
     let copies = options.copies.max(1);
     let landscape = match options.orientation {
         ORIENTATION_LANDSCAPE | ORIENTATION_REVERSE_LANDSCAPE => "$true",
@@ -1810,7 +1815,7 @@ if ($targetPaper -ne '') {{
     if ($null -ne $matched) {{ $doc.DefaultPageSettings.PaperSize = $matched }}
 }};
 $doc.DefaultPageSettings.Landscape = {landscape};
-$doc.DocumentName = '{title}';
+$doc.DocumentName = '{title_ps}';
 $img = [System.Drawing.Image]::FromFile($filePath);
 $doc.add_PrintPage({{
     param($s, $e)
@@ -2040,6 +2045,11 @@ fn print_with_shell(printer: &str, path: &Path, title: &str) -> Result<(), Strin
 
     let file = path.to_string_lossy().replace('\'', "''");
     let printer_ps = printer.replace('\'', "''");
+    let title_ps: String = title
+        .replace('\'', "''")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
     let script = format!(
         "$ErrorActionPreference = 'Stop'; \
          try {{ $p = Get-CimInstance -ClassName Win32_Printer -Filter \"Name='{printer_ps}'\"; \
