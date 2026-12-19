@@ -1,13 +1,13 @@
 import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App'
-import CustomerUploadPortal from './CustomerUploadPortal'
-import AdminPanel from './AdminPanel'
-import AdminRoute from './components/AdminRoute'
 import { LogoLoader } from './components/LogoLoader'
 import './index.css'
 
-// Lazy-load marketing, tools, and content pages so /upload stays ultra-fast
+// Lazy-load ALL heavy routes so /upload only downloads CustomerUploadPortal (~180KB instead of 1MB+)
+const App = lazy(() => import('./App'))
+const CustomerUploadPortal = lazy(() => import('./CustomerUploadPortal'))
+const AdminPanel = lazy(() => import('./AdminPanel'))
+const AdminRoute = lazy(() => import('./components/AdminRoute'))
 const HomePage = lazy(() => import('./pages/HomePage'))
 const ToolsPage = lazy(() => import('./pages/ToolsPage'))
 const DownloadPage = lazy(() => import('./pages/DownloadPage'))
@@ -121,6 +121,8 @@ function RootRouter() {
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    <RootRouter />
+    <Suspense fallback={<PageFallback />}>
+      <RootRouter />
+    </Suspense>
   </React.StrictMode>,
 )

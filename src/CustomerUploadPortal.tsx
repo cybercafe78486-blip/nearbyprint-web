@@ -247,7 +247,6 @@ export default function CustomerUploadPortal() {
   // Shop Context from URL
   const [shopId, setShopId] = useState<string>('nootan_prints')
   const [shopDetails, setShopDetails] = useState<ShopRecord | null>(null)
-  const [isInitialLoading, setIsInitialLoading] = useState<boolean>(true)
   const [isShopOnline, setIsShopOnline] = useState<boolean>(true)
   const [clientSessionId] = useState<string>(() => {
     try {
@@ -262,7 +261,6 @@ export default function CustomerUploadPortal() {
   })
 
   useEffect(() => {
-    const startTime = Date.now()
     let resolved = ''
     try {
       const search = new URLSearchParams(window.location.search)
@@ -308,12 +306,6 @@ export default function CustomerUploadPortal() {
         }
       } catch {
         // Fallback default
-      } finally {
-        if (isFirst) {
-          const elapsed = Date.now() - startTime
-          const remaining = Math.max(0, 650 - elapsed)
-          setTimeout(() => setIsInitialLoading(false), remaining)
-        }
       }
     }
     fetchShop(true)
@@ -1358,14 +1350,6 @@ export default function CustomerUploadPortal() {
     setBackProcessed(null)
     setSuccessJob(null)
     setSubmitProgress(0)
-  }
-
-  if (isInitialLoading) {
-    return (
-      <div className="min-h-screen bg-[#090d16] flex flex-col items-center justify-center px-4">
-        <LogoLoader size={160} label={t.portalTitle} />
-      </div>
-    )
   }
 
   return (

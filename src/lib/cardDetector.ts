@@ -342,7 +342,7 @@ function detectWithPureCanvas(
   const gxArr = new Int32Array(tw * th)
   const gyArr = new Int32Array(tw * th)
   const mag = new Float32Array(tw * th)
-  let maxMag = 0
+  const nonZeroMags: number[] = []
 
   for (let y = 1; y < th - 1; y++) {
     const row = y * tw
@@ -358,9 +358,12 @@ function detectWithPureCanvas(
       gyArr[row + x] = gy
       const m = Math.hypot(gx, gy)
       mag[row + x] = m
-      if (m > maxMag) maxMag = m
+      if (m > 8) nonZeroMags.push(m)
     }
   }
+
+  if (nonZeroMags.length === 0) return null
+  nonZeroMags.sort((a, b) => a - b)
 
   // Non-Maximum Suppression (NMS)
   const nms = new Float32Array(tw * th)
@@ -368,7 +371,7 @@ function detectWithPureCanvas(
     const row = y * tw
     for (let x = 1; x < tw - 1; x++) {
       const m = mag[row + x]
-      if (m < 5) continue
+      if (m < 8) continue
       const gx = gxArr[row + x]
       const gy = gyArr[row + x]
       let angle = Math.atan2(gy, gx) * (180 / Math.PI)
@@ -395,100 +398,7 @@ function detectWithPureCanvas(
     }
   }
 
-  // Canny Hysteresis Thresholding (75, 200)
-  const lowThresh = Math.max(14, maxMag * (75 / 255))
-  const highThresh = Math.max(35, maxMag * (200 / 255))
-  const edges = new Uint8Array(tw * th)
-  const edgeStack: number[] = []
-
-  for (let y = 1; y < th - 1; y++) {
-    const row = y * tw
-    for (let x = 1; x < tw - 1; x++) {
-      const val = nms[row + x]
-      if (val >= highThresh) {
-        edges[row + x] = 2
-        edgeStack.push(row + x)
-      } else if (val >= lowThresh) {
-        edges[row + x] = 1
-      }
-    }
-  }
-
-  while (edgeStack.length > 0) {
-    const idx = edgeStack.pop()!
-    const cx = idx % tw
-    const cy = Math.floor(idx / tw)
-    for (let dy = -1; dy <= 1; dy++) {
-      for (let dx = -1; dx <= 1; dx++) {
-        if (dx === 0 && dy === 0) continue
-        const nx = cx + dx, ny = cy + dy
-        if (nx >= 0 && nx < tw && ny >= 0 && ny < th) {
-          const nIdx = ny * tw + nx
-          if (edges[nIdx] === 1) {
-            edges[nIdx] = 2
-            edgeStack.push(nIdx)
-          }
-        }
-      }
-    }
-  }
-
-  // 5. Binary Edge Dilation (3x3) to bridge minor boundary gaps
-  const binEdges = new Uint8Array(tw * th)
-  for (let y = 1; y < th - 1; y++) {
-    for (let x = 1; x < tw - 1; x++) {
-      if (edges[y * tw + x] === 2) {
-        for (let dy = -1; dy <= 1; dy++) {
-          for (let dx = -1; dx <= 1; dx++) {
-            binEdges[(y + dy) * tw + (x + dx)] = 1
-          }
-        }
-      }
-    }
-  }
-
-  // 6. Contour Boundary Extraction
-  const visited = new Uint8Array(tw * th)
-  const candidateContours: Point2D[][] = []
-  const minContourLen = Math.round((tw + th) * 0.20)
-
-  for (let y = 2; y < th - 2; y++) {
-    for (let x = 2; x < tw - 2; x++) {
-      const idx = y * tw + x
-      if (binEdges[idx] === 1 && !visited[idx]) {
-        const pts: Point2D[] = []
-        const q = [idx]
-        visited[idx] = 1
-        while (q.length > 0) {
-          const curr = q.pop()!
-          const cx = curr % tw
-          const cy = Math.floor(curr / tw)
-          pts.push({ x: cx, y: cy })
-
-          for (let dy = -1; dy <= 1; dy++) {
-            for (let dx = -1; dx <= 1; dx++) {
-              if (dx === 0 && dy === 0) continue
-              const nx = cx + dx, ny = cy + dy
-              if (nx >= 0 && nx < tw && ny >= 0 && ny < th) {
-                const nIdx = ny * tw + nx
-                if (binEdges[nIdx] === 1 && !visited[nIdx]) {
-                  visited[nIdx] = 1
-                  q.push(nIdx)
-                }
-              }
-            }
-          }
-        }
-        if (pts.length >= minContourLen) {
-          candidateContours.push(pts)
-        }
-      }
-    }
-  }
-
-  candidateContours.sort((a, b) => b.length - a.length)
-
-  // Convex Hull
+  // Convex Hull helper
   function getConvexHull(points: Point2D[]): Point2D[] {
     if (points.length <= 3) return points.slice()
     const sorted = points.slice().sort((a, b) => (a.x === b.x ? a.y - b.y : a.x - b.x))
@@ -509,89 +419,173 @@ function detectWithPureCanvas(
     return lower.concat(upper)
   }
 
-  // Ramer-Douglas-Peucker approxPolyDP
-  function approxPolyDP(pts: Point2D[], eps: number): Point2D[] {
-    if (pts.length <= 2) return pts.slice()
-    let maxD = 0, maxIdx = 0
-    const p1 = pts[0], p2 = pts[pts.length - 1]
-    const dx = p2.x - p1.x, dy = p2.y - p1.y
-    const len = Math.hypot(dx, dy)
-
-    for (let i = 1; i < pts.length - 1; i++) {
-      const d = len < 1e-5
-        ? Math.hypot(pts[i].x - p1.x, pts[i].y - p1.y)
-        : Math.abs((pts[i].x - p1.x) * dy - (pts[i].y - p1.y) * dx) / len
-      if (d > maxD) {
-        maxD = d
-        maxIdx = i
+  // Iteratively removes the vertex forming the smallest triangle with its neighbors
+  // until exactly 4 corners remain. Much more accurate than closed-loop approxPolyDP
+  // for rounded-corner CR80 cards and perspective-tilted documents!
+  function reduceHullToQuad(hull: Point2D[]): Point2D[] | null {
+    if (hull.length < 4) return null
+    const pts = hull.slice()
+    while (pts.length > 4) {
+      let minArea = Infinity
+      let removeIdx = 0
+      const n = pts.length
+      for (let i = 0; i < n; i++) {
+        const prev = pts[(i - 1 + n) % n]
+        const curr = pts[i]
+        const next = pts[(i + 1) % n]
+        const triArea = Math.abs(
+          (prev.x * (curr.y - next.y) + curr.x * (next.y - prev.y) + next.x * (prev.y - curr.y)) / 2
+        )
+        if (triArea < minArea) {
+          minArea = triArea
+          removeIdx = i
+        }
       }
+      pts.splice(removeIdx, 1)
     }
-
-    if (maxD > eps) {
-      const r1 = approxPolyDP(pts.slice(0, maxIdx + 1), eps)
-      const r2 = approxPolyDP(pts.slice(maxIdx), eps)
-      return r1.slice(0, -1).concat(r2)
-    }
-    return [p1, p2]
+    return pts
   }
 
-  const minArea = tw * th * 0.15 // Minimum 15% image area requirement
+  // Multi-pass adaptive percentile Canny thresholds
+  const passes: Array<[number, number]> = [
+    [0.78, 0.92],
+    [0.68, 0.86],
+  ]
+
+  const minArea = tw * th * 0.14
+  const maxArea = tw * th * 0.97
   let bestQuad: Point2D[] | null = null
   let bestScore = -1
 
-  for (const cnt of candidateContours.slice(0, 15)) {
-    const hull = getConvexHull(cnt)
-    if (hull.length < 4) continue
+  for (const [lowPct, highPct] of passes) {
+    const lowThresh = Math.max(10, nonZeroMags[Math.floor((nonZeroMags.length - 1) * lowPct)])
+    const highThresh = Math.max(22, nonZeroMags[Math.floor((nonZeroMags.length - 1) * highPct)])
+    const edges = new Uint8Array(tw * th)
+    const edgeStack: number[] = []
 
-    let perim = 0
-    for (let i = 0; i < hull.length; i++) {
-      const p1 = hull[i], p2 = hull[(i + 1) % hull.length]
-      perim += Math.hypot(p2.x - p1.x, p2.y - p1.y)
+    for (let y = 1; y < th - 1; y++) {
+      const row = y * tw
+      for (let x = 1; x < tw - 1; x++) {
+        const val = nms[row + x]
+        if (val >= highThresh) {
+          edges[row + x] = 2
+          edgeStack.push(row + x)
+        } else if (val >= lowThresh) {
+          edges[row + x] = 1
+        }
+      }
     }
 
-    for (let epsRatio = 0.015; epsRatio <= 0.055; epsRatio += 0.005) {
-      const closedHull = hull.concat([hull[0]])
-      const approx = approxPolyDP(closedHull, perim * epsRatio)
-      if (approx.length > 1 && approx[0].x === approx[approx.length - 1].x && approx[0].y === approx[approx.length - 1].y) {
-        approx.pop()
-      }
-
-      if (approx.length === 4) {
-        let a = 0
-        for (let i = 0; i < approx.length; i++) {
-          const j = (i + 1) % approx.length
-          a += approx[i].x * approx[j].y - approx[j].x * approx[i].y
-        }
-        const area = Math.abs(a) / 2
-
-        if (area >= minArea) {
-          const ordered = orderCorners(approx)
-          const topW = Math.hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y)
-          const botW = Math.hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y)
-          const leftH = Math.hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y)
-          const rightH = Math.hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y)
-
-          const avgW = (topW + botW) / 2
-          const avgH = (leftH + rightH) / 2
-          const aspect = Math.max(avgW / Math.max(1, avgH), avgH / Math.max(1, avgW))
-
-          let score = area
-          if (targetType === 'front' || targetType === 'back') {
-            // Check CR80 aspect ratio ~1.35 to 1.85
-            if (aspect < 1.25 || aspect > 1.95) {
-              continue
+    while (edgeStack.length > 0) {
+      const idx = edgeStack.pop()!
+      const cx = idx % tw
+      const cy = Math.floor(idx / tw)
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue
+          const nx = cx + dx, ny = cy + dy
+          if (nx >= 0 && nx < tw && ny >= 0 && ny < th) {
+            const nIdx = ny * tw + nx
+            if (edges[nIdx] === 1) {
+              edges[nIdx] = 2
+              edgeStack.push(nIdx)
             }
-            score = area * (1 - Math.abs(aspect - 1.58577) / 1.58577)
           }
-
-          if (score > bestScore) {
-            bestScore = score
-            bestQuad = ordered
-          }
-          break
         }
       }
     }
+
+    // Binary Edge Dilation (3x3) to bridge minor boundary gaps
+    const binEdges = new Uint8Array(tw * th)
+    for (let y = 1; y < th - 1; y++) {
+      for (let x = 1; x < tw - 1; x++) {
+        if (edges[y * tw + x] === 2) {
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              binEdges[(y + dy) * tw + (x + dx)] = 1
+            }
+          }
+        }
+      }
+    }
+
+    // Contour Boundary Extraction
+    const visited = new Uint8Array(tw * th)
+    const candidateContours: Point2D[][] = []
+    const minContourLen = Math.round((tw + th) * 0.18)
+
+    for (let y = 2; y < th - 2; y++) {
+      for (let x = 2; x < tw - 2; x++) {
+        const idx = y * tw + x
+        if (binEdges[idx] === 1 && !visited[idx]) {
+          const pts: Point2D[] = []
+          const q = [idx]
+          visited[idx] = 1
+          while (q.length > 0) {
+            const curr = q.pop()!
+            const cx = curr % tw
+            const cy = Math.floor(curr / tw)
+            pts.push({ x: cx, y: cy })
+
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                if (dx === 0 && dy === 0) continue
+                const nx = cx + dx, ny = cy + dy
+                if (nx >= 0 && nx < tw && ny >= 0 && ny < th) {
+                  const nIdx = ny * tw + nx
+                  if (binEdges[nIdx] === 1 && !visited[nIdx]) {
+                    visited[nIdx] = 1
+                    q.push(nIdx)
+                  }
+                }
+              }
+            }
+          }
+          if (pts.length >= minContourLen) {
+            candidateContours.push(pts)
+          }
+        }
+      }
+    }
+
+    candidateContours.sort((a, b) => b.length - a.length)
+
+    for (const cnt of candidateContours.slice(0, 15)) {
+      const hull = getConvexHull(cnt)
+      const quad = reduceHullToQuad(hull)
+      if (!quad) continue
+
+      let a = 0
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4
+        a += quad[i].x * quad[j].y - quad[j].x * quad[i].y
+      }
+      const area = Math.abs(a) / 2
+      if (area < minArea || area > maxArea) continue
+
+      const ordered = orderCorners(quad)
+      const topW = Math.hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y)
+      const botW = Math.hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y)
+      const leftH = Math.hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y)
+      const rightH = Math.hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y)
+
+      const avgW = (topW + botW) / 2
+      const avgH = (leftH + rightH) / 2
+      const aspect = Math.max(avgW / Math.max(1, avgH), avgH / Math.max(1, avgW))
+
+      let score = area
+      if (targetType === 'front' || targetType === 'back') {
+        if (aspect < 1.25 || aspect > 1.95) continue
+        score = area * (1 - Math.abs(aspect - 1.58577) / 1.58577)
+      }
+
+      if (score > bestScore) {
+        bestScore = score
+        bestQuad = ordered
+      }
+    }
+
+    if (bestQuad) break
   }
 
   if (bestQuad) {
