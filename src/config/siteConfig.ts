@@ -12,7 +12,7 @@ export const siteConfig = {
     instagramUrl: 'https://instagram.com/withnootan',
   },
   support: {
-    upiId: 'nootan@ybl',
+    upiId: 'Q004330286@ybl',
     qrImagePath: '/donate-qr.png',
   },
   github: {
