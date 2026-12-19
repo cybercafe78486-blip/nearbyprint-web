@@ -43,6 +43,9 @@ export type SupporterRecord = {
   id: string
   name: string
   shop_or_city?: string | null
+  amount?: number | null
+  txn_id?: string | null
+  source?: string | null
   created_at?: string
 }
 

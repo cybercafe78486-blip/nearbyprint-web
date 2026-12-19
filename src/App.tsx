@@ -287,7 +287,7 @@ export default function App() {
   const [copiedUpi, setCopiedUpi] = useState(false)
   const [qrImgError, setQrImgError] = useState(false)
   const [isRejectingAll, setIsRejectingAll] = useState(false)
-  const [appVersion, setAppVersion] = useState<string>('0.2.0')
+  const [appVersion, setAppVersion] = useState<string>('2.0.0')
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'error'>('idle')
   const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string; name?: string } | null>(null)
   const [updateError, setUpdateError] = useState('')
@@ -725,7 +725,7 @@ export default function App() {
     }
   }, [isTauri])
 
-  // Load live supporters from Supabase when Help & Support modal opens
+  // Load live supporters & record QR open intent when Help & Support modal opens
   useEffect(() => {
     if (!showHelpModal) return
     let active = true
@@ -734,9 +734,20 @@ export default function App() {
       try {
         const { data } = await supabase
           .from('supporters')
-          .select('id, name, shop_or_city, created_at')
+          .select('id, name, shop_or_city, amount, created_at')
           .order('created_at', { ascending: false })
         if (active && data) setSupporters(data as SupporterRecord[])
+
+        // Record timestamped intent if shopkeeper is logged in (matches incoming PhonePe email)
+        const fallbackName = (ownerName || shopName || '').trim()
+        if (fallbackName) {
+          await supabase.from('donation_intents').insert([
+            {
+              donor_name: fallbackName,
+              shop_or_city: (shopName || '').trim() || null,
+            },
+          ])
+        }
       } catch {
         // Ignore if table not migrated yet
       } finally {
@@ -747,7 +758,7 @@ export default function App() {
     return () => {
       active = false
     }
-  }, [showHelpModal])
+  }, [showHelpModal, ownerName, shopName])
 
   // Desktop App Heartbeat: Update shops.last_active_at every 30 seconds while app is open
   useEffect(() => {
@@ -1336,6 +1347,17 @@ export default function App() {
     }
   }
 
+  const isVersionNewer = (latest: string, current: string): boolean => {
+    const parseVer = (v: string) =>
+      v
+        .replace(/^v/i, '')
+        .split('.')
+        .map(n => parseInt(n, 10) || 0)
+    const [lMaj = 0, lMin = 0, lPat = 0] = parseVer(latest)
+    const [cMaj = 0, cMin = 0, cPat = 0] = parseVer(current)
+    return lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
+  }
+
   const handleCheckForUpdates = async () => {
     setUpdateStatus('checking')
     setUpdateError('')
@@ -1354,28 +1376,17 @@ export default function App() {
           return
         }
         const latestTag = tags[0].name
-        const cleanLatest = latestTag.replace(/^v/i, '')
         setLatestRelease({ tag: latestTag, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
-        const parseVer = (v: string) => v.split('.').map(n => parseInt(n, 10) || 0)
-        const [lMaj, lMin, lPat] = parseVer(cleanLatest)
-        const [cMaj, cMin, cPat] = parseVer(appVersion)
-        const isNewer = lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
-        setUpdateStatus(isNewer ? 'available' : 'up-to-date')
+        setUpdateStatus(isVersionNewer(latestTag, appVersion) ? 'available' : 'up-to-date')
         return
       }
       if (!res.ok) throw new Error(`GitHub API error (${res.status})`)
       const data = await res.json()
       const tag = String(data.tag_name || `v${appVersion}`)
-      const cleanLatest = tag.replace(/^v/i, '')
       const url = String(data.html_url || 'https://github.com/imnootan/nearbyprint-web/releases/latest')
       setLatestRelease({ tag, url, name: data.name })
 
-      const parseVer = (v: string) => v.split('.').map(n => parseInt(n, 10) || 0)
-      const [lMaj, lMin, lPat] = parseVer(cleanLatest)
-      const [cMaj, cMin, cPat] = parseVer(appVersion)
-      const isNewer = lMaj > cMaj || (lMaj === cMaj && lMin > cMin) || (lMaj === cMaj && lMin === cMin && lPat > cPat)
-
-      setUpdateStatus(isNewer ? 'available' : 'up-to-date')
+      setUpdateStatus(isVersionNewer(tag, appVersion) ? 'available' : 'up-to-date')
     } catch (err: unknown) {
       setUpdateStatus('error')
       setUpdateError(err instanceof Error ? err.message : 'Failed to check updates')
@@ -2898,7 +2909,14 @@ export default function App() {
                               <div className="text-[10px] text-muted-foreground truncate">{sup.shop_or_city}</div>
                             )}
                           </div>
-                          <Heart className="w-3 h-3 text-rose-400 fill-rose-400 shrink-0" />
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {typeof sup.amount === 'number' && sup.amount > 0 && (
+                              <span className="text-[10px] font-bold text-emerald-500 bg-emerald-500/10 px-1.5 py-0.5 rounded-full">
+                                ₹{sup.amount}
+                              </span>
+                            )}
+                            <Heart className="w-3 h-3 text-rose-400 fill-rose-400 shrink-0" />
+                          </div>
                         </div>
                       ))
                     )}

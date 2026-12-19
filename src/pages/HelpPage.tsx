@@ -32,13 +32,16 @@ export default function HelpPage() {
   const [qrImgError, setQrImgError] = useState(false)
   const [supporters, setSupporters] = useState<SupporterRecord[]>([])
   const [loadingSupporters, setLoadingSupporters] = useState(true)
+  const [donorIntentName, setDonorIntentName] = useState('')
+  const [intentId, setIntentId] = useState<string | null>(null)
+  const [intentSaved, setIntentSaved] = useState(false)
 
   useEffect(() => {
     const fetchSupporters = async () => {
       try {
         const { data } = await supabase
           .from('supporters')
-          .select('id, name, shop_or_city, created_at')
+          .select('id, name, shop_or_city, amount, created_at')
           .order('created_at', { ascending: false })
         if (data) setSupporters(data as SupporterRecord[])
       } catch {
@@ -49,6 +52,31 @@ export default function HelpPage() {
     }
     fetchSupporters()
   }, [])
+
+  const handleSaveDonorIntent = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    const cleanName = donorIntentName.trim()
+    if (!cleanName) return
+    try {
+      if (intentId) {
+        await supabase
+          .from('donation_intents')
+          .update({ donor_name: cleanName, opened_at: new Date().toISOString() })
+          .eq('id', intentId)
+      } else {
+        const { data } = await supabase
+          .from('donation_intents')
+          .insert([{ donor_name: cleanName }])
+          .select('id')
+          .single()
+        if (data?.id) setIntentId(data.id)
+      }
+      setIntentSaved(true)
+      setTimeout(() => setIntentSaved(false), 3000)
+    } catch {
+      // Non-blocking
+    }
+  }
 
   const handleCopyUpi = () => {
     navigator.clipboard.writeText(siteConfig.support.upiId)
@@ -140,6 +168,22 @@ export default function HelpPage() {
               <p className="mt-3 text-xs text-[#6e6e73] leading-relaxed">
                 Scan with any UPI app (PhonePe, GPay, Paytm) to support development.
               </p>
+
+              <form onSubmit={handleSaveDonorIntent} className="mt-4 w-full flex items-center gap-2">
+                <input
+                  type="text"
+                  value={donorIntentName}
+                  onChange={e => setDonorIntentName(e.target.value)}
+                  placeholder="Your Name (Optional — for Supporters Wall)"
+                  className="flex-1 rounded-full border border-black/10 bg-[#fbfbfd] px-3.5 py-2 text-xs text-[#1d1d1f] placeholder:text-[#86868b] focus:border-[#0071e3] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-full bg-[#1d1d1f] px-3.5 py-2 text-[11px] font-medium text-white hover:bg-black transition-colors"
+                >
+                  {intentSaved ? 'Saved ✓' : 'Save'}
+                </button>
+              </form>
             </div>
 
             {/* ❤️ Our Supporters Live Wall */}
@@ -181,7 +225,14 @@ export default function HelpPage() {
                           )}
                         </div>
                       </div>
-                      <Heart className="h-3.5 w-3.5 shrink-0 text-rose-400 fill-rose-400" />
+                      <div className="flex items-center gap-2 shrink-0">
+                        {typeof sup.amount === 'number' && sup.amount > 0 && (
+                          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                            ₹{sup.amount}
+                          </span>
+                        )}
+                        <Heart className="h-3.5 w-3.5 shrink-0 text-rose-400 fill-rose-400" />
+                      </div>
                     </div>
                   ))
                 )}

@@ -54,6 +54,7 @@ export default function AdminPanel() {
   const [supporters, setSupporters] = useState<SupporterRecord[]>([])
   const [supporterName, setSupporterName] = useState('')
   const [supporterShopCity, setSupporterShopCity] = useState('')
+  const [supporterAmount, setSupporterAmount] = useState('')
   const [isSavingSupporter, setIsSavingSupporter] = useState(false)
   const [supporterError, setSupporterError] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'offline'>('all')
@@ -113,7 +114,7 @@ export default function AdminPanel() {
 
       const { data: supData } = await supabase
         .from('supporters')
-        .select('id, name, shop_or_city, created_at')
+        .select('id, name, shop_or_city, amount, txn_id, source, created_at')
         .order('created_at', { ascending: false })
       if (supData) setSupporters(supData as SupporterRecord[])
     } catch (err: unknown) {
@@ -166,6 +167,12 @@ export default function AdminPanel() {
     if (!supporterName.trim() || isSavingSupporter) return
     setSupporterError('')
     setIsSavingSupporter(true)
+    const parsedAmount = supporterAmount.trim() ? Number(supporterAmount.trim()) : null
+    if (parsedAmount !== null && (Number.isNaN(parsedAmount) || parsedAmount < 0)) {
+      setSupporterError('Please enter a valid amount (₹).')
+      setIsSavingSupporter(false)
+      return
+    }
     try {
       const { data, error } = await supabase
         .from('supporters')
@@ -173,9 +180,11 @@ export default function AdminPanel() {
           {
             name: supporterName.trim(),
             shop_or_city: supporterShopCity.trim() || null,
+            amount: parsedAmount,
+            source: 'manual',
           },
         ])
-        .select('id, name, shop_or_city, created_at')
+        .select('id, name, shop_or_city, amount, txn_id, source, created_at')
         .single()
       if (error) throw error
       if (data) {
@@ -183,8 +192,13 @@ export default function AdminPanel() {
       }
       setSupporterName('')
       setSupporterShopCity('')
+      setSupporterAmount('')
     } catch (err: unknown) {
-      setSupporterError(err instanceof Error ? err.message : 'Failed to add supporter')
+      const msg =
+        err instanceof Error
+          ? err.message
+          : (err as { message?: string } | null)?.message || 'Failed to add supporter'
+      setSupporterError(msg)
     } finally {
       setIsSavingSupporter(false)
     }
@@ -765,9 +779,14 @@ export default function AdminPanel() {
                 Add donors verified in PhonePe Business to display live on /help and the Desktop App.
               </p>
             </div>
-            <span className="text-xs font-semibold text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2.5 py-0.5 rounded-full">
-              {supporters.length} Total
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 rounded-full">
+                ₹{supporters.reduce((sum, s) => sum + (Number(s.amount) || 0), 0)} Raised
+              </span>
+              <span className="text-xs font-semibold text-rose-400 bg-rose-500/10 border border-rose-500/20 px-2.5 py-0.5 rounded-full">
+                {supporters.length} Total
+              </span>
+            </div>
           </div>
 
           {supporterError && (
@@ -776,7 +795,7 @@ export default function AdminPanel() {
             </div>
           )}
 
-          <form onSubmit={handleAddSupporter} className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <form onSubmit={handleAddSupporter} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <Input
               required
               value={supporterName}
@@ -788,6 +807,15 @@ export default function AdminPanel() {
               value={supporterShopCity}
               onChange={e => setSupporterShopCity(e.target.value)}
               placeholder="Shop / City (Optional)"
+              className="bg-[#090d16] border-[#1e293b] text-xs h-9"
+            />
+            <Input
+              type="number"
+              min="1"
+              step="1"
+              value={supporterAmount}
+              onChange={e => setSupporterAmount(e.target.value)}
+              placeholder="Amount ₹ (e.g. 51)"
               className="bg-[#090d16] border-[#1e293b] text-xs h-9"
             />
             <Button
@@ -808,9 +836,21 @@ export default function AdminPanel() {
                   className="flex items-center justify-between gap-2 rounded-xl border border-[#1e293b] bg-[#090d16] px-3 py-2.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <div className="font-semibold text-slate-100 truncate">{s.name}</div>
+                    <div className="font-semibold text-slate-100 truncate flex items-center gap-2">
+                      <span className="truncate">{s.name}</span>
+                      {typeof s.amount === 'number' && s.amount > 0 && (
+                        <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-1.5 py-0.5 rounded-full shrink-0">
+                          ₹{s.amount}
+                        </span>
+                      )}
+                    </div>
                     {s.shop_or_city && (
                       <div className="text-[11px] text-slate-400 truncate">{s.shop_or_city}</div>
+                    )}
+                    {s.txn_id && (
+                      <div className="text-[10px] font-mono text-slate-500 truncate">
+                        Txn: {s.txn_id}
+                      </div>
                     )}
                   </div>
                   <button
