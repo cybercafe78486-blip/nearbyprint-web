@@ -3,13 +3,13 @@ export const siteConfig = {
   domain: 'https://nearbyprint.in',
   tagline: 'Print from anywhere in the shop. Zero cables. Zero Wi-Fi passwords.',
   creator: {
-    name: 'Nootan Kumar',
+    name: 'Nootan Rajput',
     role: 'Creator & Lead Developer',
     email: 'imnootan@outlook.in',
     githubUrl: 'https://github.com/imnootan',
     githubHandle: '@imnootan',
-    instagramHandle: '@imnootan',
-    instagramUrl: 'https://instagram.com/imnootan',
+    instagramHandle: '@withnootan',
+    instagramUrl: 'https://instagram.com/withnootan',
   },
   support: {
     upiId: 'nootan@ybl',

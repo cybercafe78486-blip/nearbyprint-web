@@ -1,5 +1,5 @@
-import React, { useState } from 'react'
-import { Menu, X } from 'lucide-react'
+import React, { useEffect, useState } from 'react'
+import { Menu, X, Heart, Copy, Check, QrCode } from 'lucide-react'
 import { navigateTo, siteConfig } from '../config/siteConfig'
 
 interface SiteLayoutProps {
@@ -16,10 +16,25 @@ const NAV_ITEMS = [
 
 export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '/' }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const [donateOpen, setDonateOpen] = useState(false)
+  const [copiedUpi, setCopiedUpi] = useState(false)
+  const [qrImgError, setQrImgError] = useState(false)
+
+  useEffect(() => {
+    const onOpenDonate = () => setDonateOpen(true)
+    window.addEventListener('open-donate-modal', onOpenDonate)
+    return () => window.removeEventListener('open-donate-modal', onOpenDonate)
+  }, [])
 
   const go = (path: string) => {
     setMobileMenuOpen(false)
     navigateTo(path)
+  }
+
+  const handleCopyUpi = () => {
+    navigator.clipboard.writeText(siteConfig.support.upiId)
+    setCopiedUpi(true)
+    setTimeout(() => setCopiedUpi(false), 2000)
   }
 
   return (
@@ -64,7 +79,15 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
           </nav>
 
           {/* Right CTA + Mobile Menu Toggle */}
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDonateOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-medium text-rose-600 transition-all hover:bg-rose-100 active:scale-[0.98]"
+            >
+              <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
+              Donate
+            </button>
             <button
               type="button"
               onClick={() => go('/shop-panel')}
@@ -172,6 +195,85 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
           </div>
         </div>
       </footer>
+
+      {/* Donate / Support Modal */}
+      {donateOpen && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 backdrop-blur-sm p-4"
+          onClick={() => setDonateOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl bg-white p-6 text-center shadow-2xl ring-1 ring-black/[0.06] relative"
+            onClick={e => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              aria-label="Close Donate Modal"
+              onClick={() => setDonateOpen(false)}
+              className="absolute right-4 top-4 rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            >
+              <X className="h-4 w-4" />
+            </button>
+
+            <div className="mx-auto inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600">
+              <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
+              Support NearbyPrint
+            </div>
+
+            <h3 className="mt-3 text-lg font-semibold text-[#1d1d1f]">
+              Donate to {siteConfig.creator.name}
+            </h3>
+            <p className="mt-1 text-xs text-[#6e6e73]">
+              Scan with any UPI app (PhonePe, GPay, Paytm) to support free development.
+            </p>
+
+            <div className="mt-4 inline-block rounded-2xl bg-gradient-to-br from-indigo-500/10 via-[#fbfbfd] to-purple-500/10 p-2.5 ring-1 ring-black/[0.06]">
+              <div className="rounded-xl bg-white p-2.5 shadow-sm">
+                {!qrImgError ? (
+                  <img
+                    src={siteConfig.support.qrImagePath}
+                    alt="Support NearbyPrint UPI QR"
+                    onError={() => setQrImgError(true)}
+                    className="w-44 max-h-56 rounded-lg object-contain mx-auto"
+                  />
+                ) : (
+                  <div className="h-36 w-36 flex flex-col items-center justify-center text-[11px] text-[#6e6e73] border border-dashed border-black/15 rounded-lg p-3">
+                    <QrCode className="h-8 w-8 text-[#0071e3] mb-1.5 opacity-70" />
+                    <span>public/donate-qr.png</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-black/10 bg-[#fbfbfd] px-3 py-1.5">
+              <span className="font-mono text-xs font-semibold text-[#1d1d1f] select-all">
+                {siteConfig.support.upiId}
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyUpi}
+                className="inline-flex items-center gap-1 rounded-full bg-[#0071e3] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#0077ed]"
+              >
+                {copiedUpi ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                {copiedUpi ? 'Copied!' : 'Copy UPI'}
+              </button>
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-black/[0.06]">
+              <button
+                type="button"
+                onClick={() => {
+                  setDonateOpen(false)
+                  go('/help')
+                }}
+                className="text-xs font-medium text-[#0071e3] hover:underline"
+              >
+                View Supporters Wall &amp; Help →
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

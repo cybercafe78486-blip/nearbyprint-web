@@ -1,5 +1,5 @@
 import React from 'react'
-import { QrCode, ScanLine, ShieldCheck, Printer, ArrowRight, Sparkles, Github, Mail, Instagram } from 'lucide-react'
+import { QrCode, ScanLine, ShieldCheck, Printer, ArrowRight, Sparkles, Github, Mail, Instagram, Heart } from 'lucide-react'
 import { SiteLayout } from '../components/SiteLayout'
 import { AdBanner } from '../components/AdBanner'
 import { navigateTo, siteConfig } from '../config/siteConfig'
@@ -255,6 +255,14 @@ export default function HomePage() {
                 <Instagram className="h-3.5 w-3.5 text-pink-600" />
                 {siteConfig.creator.instagramHandle}
               </a>
+              <button
+                type="button"
+                onClick={() => window.dispatchEvent(new CustomEvent('open-donate-modal'))}
+                className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors"
+              >
+                <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
+                Donate
+              </button>
             </div>
           </div>
         </div>
