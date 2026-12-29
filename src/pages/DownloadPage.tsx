@@ -23,6 +23,7 @@ export default function DownloadPage() {
     releasePageUrl: siteConfig.github.releasesPageUrl,
   })
   const [loading, setLoading] = useState(true)
+  const [available, setAvailable] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -33,6 +34,7 @@ export default function DownloadPage() {
         const assets: Array<{ name: string; browser_download_url: string }> = Array.isArray(data.assets) ? data.assets : []
         const winAsset = assets.find(a => /\.(exe|msi)$/i.test(a.name))
         const macAsset = assets.find(a => /\.(dmg|app\.tar\.gz)$/i.test(a.name))
+        setAvailable(Boolean(winAsset))
         setRelease({
           version: data.tag_name || siteConfig.github.fallbackVersion,
           publishedAt: data.published_at ? new Date(data.published_at).toLocaleDateString() : '',
@@ -58,7 +60,7 @@ export default function DownloadPage() {
       <section className="bg-gradient-to-b from-[#fbfbfd] to-white pt-16 pb-20">
         <div className="mx-auto max-w-5xl px-4 sm:px-6 text-center">
           <span className="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3.5 py-1 text-xs font-medium text-[#1d1d1f]">
-            {loading ? 'Checking latest release…' : `Latest Version: ${release.version}`}
+            {loading ? 'Checking latest release…' : available ? `Latest Version: ${release.version}` : 'Check GitHub for availability'}
             {release.publishedAt && <span className="text-[#6e6e73]">· {release.publishedAt}</span>}
           </span>
 
@@ -82,13 +84,13 @@ export default function DownloadPage() {
                 </p>
               </div>
               <a
-                href={release.windowsUrl}
+                href={available ? release.windowsUrl : 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases'}
                 target="_blank"
                 rel="noreferrer"
                 className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-[#0071e3] px-6 py-3 text-sm font-medium text-white hover:bg-[#0077ed]"
               >
                 <Download className="h-4 w-4" />
-                Download for Windows ({release.version})
+                {available ? `Download for Windows (${release.version})` : 'Check Windows releases'}
               </a>
             </div>
 
