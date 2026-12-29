@@ -1,3 +1,4 @@
+import { documentPath, estimate } from './lib/counter'
 const IPP_PORT = 8631
 
 import { useState, useEffect, useRef } from 'react'
@@ -18,9 +19,10 @@ import { invoke } from '@tauri-apps/api/core'
 import { getVersion } from '@tauri-apps/api/app'
 import { listen, UnlistenFn } from '@tauri-apps/api/event'
 import { openPath, openUrl } from '@tauri-apps/plugin-opener'
-import { supabase, ShopRecord, CloudPrintJob, SupporterRecord, deleteTempDoc } from './supabaseClient'
+import { supabase, ShopRecord, CloudPrintJob, SupporterRecord, SUPABASE_URL } from './supabaseClient'
 import { siteConfig } from './config/siteConfig'
 import { LogoLoader } from './components/LogoLoader'
+import PhotoPrintEditor from './PhotoPrintEditor'
 
 type JobStatus = 'pending' | 'printing' | 'completed' | 'error' | 'canceled'
 
@@ -78,7 +80,7 @@ const statusStyle: Record<JobStatus, string> = {
 const statusLabel: Record<JobStatus, string> = {
   pending: 'Pending',
   printing: 'Printing…',
-  completed: 'Printed',
+  completed: 'Submitted',
   error: 'Failed',
   canceled: 'Rejected',
 }
@@ -163,7 +165,7 @@ function HostOption({
   )
 }
 
-const PERMANENT_PUBLIC_URL = 'https://nearbyprint.in'
+const PERMANENT_PUBLIC_URL = 'https://nearbyprint-web.vercel.app'
 
 function getDefaultPublicUrl(): string {
   return PERMANENT_PUBLIC_URL
@@ -192,6 +194,7 @@ function isSafeHttpUrl(url?: string | null): boolean {
 }
 
 export default function App() {
+  const [showPhotoPrint, setShowPhotoPrint] = useState(false)
   // Broadcast & network
   const [isBroadcasting, setIsBroadcasting] = useState(false)
   const [broadcastError, setBroadcastError] = useState('')
@@ -264,7 +267,7 @@ export default function App() {
     const isConfigured = localStorage.getItem('nearby_shop_configured') === 'true'
     return !savedId || !savedName || !isConfigured
   })
-  const [isCloudConnected, setIsCloudConnected] = useState(true)
+  const [isCloudConnected, setIsCloudConnected] = useState(false)
   const [copiedLink, setCopiedLink] = useState(false)
   const [copiedLocalLink, setCopiedLocalLink] = useState(false)
   const [copiedIpp, setCopiedIpp] = useState(false)
@@ -287,7 +290,7 @@ export default function App() {
   const [copiedUpi, setCopiedUpi] = useState(false)
   const [qrImgError, setQrImgError] = useState(false)
   const [isRejectingAll, setIsRejectingAll] = useState(false)
-  const [appVersion, setAppVersion] = useState<string>('2.0.0')
+  const [appVersion, setAppVersion] = useState<string>('0.3.0')
   const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'up-to-date' | 'available' | 'error'>('idle')
   const [latestRelease, setLatestRelease] = useState<{ tag: string; url: string; name?: string } | null>(null)
   const [updateError, setUpdateError] = useState('')
@@ -342,6 +345,10 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     return (localStorage.getItem('nearby_theme') as 'light' | 'dark') || 'dark'
   })
+  const [search, setSearch] = useState('')
+  const [stage, setStage] = useState('all')
+  const [sort, setSort] = useState('queue')
+  const [quote, setQuote] = useState(['1','1','2'])
   const [jobs, setJobs] = useState<PrintJob[]>([])
 
   useEffect(() => {
@@ -485,16 +492,23 @@ export default function App() {
 
     setSupabaseError(null)
 
+    let disposed = false
+    let fetching = false
+    let previous = new Set<string>()
+    setJobs(prev => prev.filter(j => j.channel !== 'cloud'))
     // Direct query function: runs immediately and every 3 seconds
     const fetchPendingCloudJobs = async () => {
+      if (fetching || disposed) return
+      fetching = true
       try {
         const { data, error } = await supabase
           .from('print_jobs')
           .select('*')
           .eq('shop_unique_id', activeShopId)
-          .eq('status', 'pending')
+          .in('status', ['pending','processing'])
           .order('created_at', { ascending: false })
 
+        if (disposed) return
         if (error) {
           console.error('Supabase query error:', error)
           setSupabaseError(error.message || JSON.stringify(error))
@@ -519,8 +533,8 @@ export default function App() {
               pages: 1,
               bytes: 0,
               format: 'pdf',
-              status: 'pending' as JobStatus,
-              message: `Cloud Order from ${customerName}`,
+              status: cj.status === 'processing' ? 'printing' : 'pending',
+              message: cj.status === 'processing' ? 'Check all counters and the spooler before resolving.' : `Cloud Order from ${customerName}`,
               printer: '',
               file_url: fileUrl,
               channel: 'cloud' as const,
@@ -530,35 +544,24 @@ export default function App() {
             }
           })
 
+          const fresh = pendingCloudJobs.filter(j => j.status === 'pending' && !previous.has(String(j.id)))
+          if (fresh.length && previous.size) playDoorbellChime()
+          previous = new Set(pendingCloudJobs.map(j => String(j.id)))
+          const locked = new Set(inFlight.current)
           setJobs(prev => {
-            const wifiJobs = prev.filter(j => j.channel !== 'cloud')
-            const localProcessedCloudJobs = prev.filter(j => j.channel === 'cloud' && j.status !== 'pending')
-            const localProcessedIds = new Set(localProcessedCloudJobs.map(j => j.cloud_job_id))
-
-            const activePendingCloud = pendingCloudJobs.filter(j => !localProcessedIds.has(j.cloud_job_id))
-
-            const prevPendingIds = new Set(prev.filter(j => j.channel === 'cloud' && j.status === 'pending').map(j => j.cloud_job_id))
-            const newJobs = activePendingCloud.filter(j => !prevPendingIds.has(j.cloud_job_id))
-
-            if (newJobs.length > 0 && prev.length > 0) {
-              playDoorbellChime()
-            }
-
-            if (autoPrintCloudRef.current) {
-              newJobs.forEach(job => {
-                if (!inFlight.current.has(job.id)) {
-                  handleAcceptCloudJob(job)
-                }
-              })
-            }
-
-            return [...activePendingCloud, ...localProcessedCloudJobs, ...wifiJobs]
+            const retained = prev.filter(j => j.channel !== 'cloud' || locked.has(j.id) ||
+              ['completed','canceled'].includes(j.status))
+            const ids = new Set(retained.map(j => j.id))
+            return [...pendingCloudJobs.filter(j => !ids.has(j.id)), ...retained]
           })
+          if (autoPrintCloudRef.current) {
+            for (const j of fresh) if (getJobPrinter(j.color_mode)) void handleAcceptCloudJob(j)
+          }
         }
       } catch (err: any) {
         console.error('Supabase query exception:', err)
         setSupabaseError(err?.message || String(err))
-      }
+      } finally { fetching = false }
     }
 
     // 1. Initial direct query on load
@@ -585,10 +588,10 @@ export default function App() {
             const updated = payload.new as CloudPrintJob
             setJobs(prev =>
               prev.map(j => {
-                if (j.cloud_job_id === updated.id) {
+                if (j.cloud_job_id === String(updated.id)) {
                   return {
                     ...j,
-                    status: updated.status === 'printed' ? 'completed' : updated.status === 'rejected' ? 'canceled' : (updated.status as JobStatus),
+                    status: updated.status === 'printed' ? 'completed' : updated.status === 'rejected' ? 'canceled' : updated.status === 'processing' ? 'printing' : 'pending',
                     message: `Status updated to ${updated.status}`,
                   }
                 }
@@ -603,6 +606,7 @@ export default function App() {
       })
 
     return () => {
+      disposed = true
       clearInterval(pollInterval)
       supabase.removeChannel(channel)
     }
@@ -905,9 +909,17 @@ export default function App() {
       setShopLocked(true)
       setNeedsShopSetup(false)
       setShowShopModal(false)
-    } catch (err: unknown) {
-      setOnboardingError(err instanceof Error ? err.message : 'Failed to save shop details')
-    } finally {
+ } catch (err: unknown) {
+  console.error('SHOP REGISTRATION ERROR:', err)
+
+  const message =
+    err && typeof err === 'object' && 'message' in err
+      ? String((err as { message: unknown }).message)
+      : String(err)
+
+  setOnboardingError(message || 'Failed to save shop details')
+}
+finally {
       setIsSavingShop(false)
     }
   }
@@ -1119,29 +1131,40 @@ export default function App() {
   }, [])
 
   // Poll server status & printer list
-  const refreshStatus = async () => {
-    try {
-      let running = false
-      let url = ''
-      let error = ''
-      try {
-        const bs = await invoke<{ broadcasting?: boolean; running?: boolean; url?: string; last_error?: string; error?: string }>('get_broadcast_status')
-        running = bs.broadcasting ?? bs.running ?? false
-        url = bs.url || ''
-        error = bs.last_error || bs.error || ''
-      } catch {
-        const s = await invoke<{ running?: boolean; broadcasting?: boolean; url?: string; error?: string; last_error?: string }>('get_server_status')
-        running = s.running ?? s.broadcasting ?? false
-        url = s.url || ''
-        error = s.error || s.last_error || ''
-      }
-      setIsBroadcasting(running)
-      setServerUrl(url)
-      setBroadcastError(error)
-    } catch (e) {
-      console.error('Failed to get server status:', e)
-    }
+  
+
+
+const refreshStatus = async () => {
+  if (!isTauri) {
+    setIsBroadcasting(false)
+    setServerUrl('')
+    return
   }
+
+  try {
+    let running = false
+    let url = ''
+    let error = ''
+
+    try {
+      const bs = await invoke<any>('get_broadcast_status')
+      running = bs.broadcasting ?? bs.running ?? false
+      url = bs.url || ''
+      error = bs.last_error || bs.error || ''
+    } catch {
+      const s = await invoke<any>('get_server_status')
+      running = s.running ?? s.broadcasting ?? false
+      url = s.url || ''
+      error = s.error || s.last_error || ''
+    }
+
+    setIsBroadcasting(running)
+    setServerUrl(url)
+    setBroadcastError(error)
+  } catch (e) {
+    console.error('Failed to get server status:', e)
+  }
+}
 
   const refreshPrinters = async () => {
     setIsFetchingPrinters(true)
@@ -1252,7 +1275,41 @@ export default function App() {
     }
   }
 
-  // Accept and print a Cloud job (Download -> Print -> Update Supabase -> Delete from temp_docs)
+  const shop = (shopId || '').trim().toLowerCase()
+  function checkedPath(job: PrintJob) {
+    return documentPath(job.file_url || '', SUPABASE_URL, shop)
+  }
+
+  async function changeCloud(job: PrintJob, from: 'pending'|'processing', status: 'processing'|'printed'|'rejected') {
+    if (!job.cloud_job_id || !job.file_url || !shop) throw Error('Missing order details')
+    const {data,error} = await supabase.from('print_jobs').update({status})
+      .eq('shop_unique_id',shop).eq('id',job.cloud_job_id).eq('status',from)
+      .eq('file_url',job.file_url).select('id').single()
+    if (error || !data) throw Error('Order changed or update denied')
+    if (status !== 'processing') {
+      try {
+        const removed = await supabase.storage.from('temp_docs').remove([checkedPath(job)])
+        if (removed.error || !removed.data?.length) throw Error()
+      } catch { alert('Order closed. Storage cleanup needs administrator review.') }
+    }
+  }
+
+  async function reconcile(job: PrintJob) {
+    if (inFlight.current.has(job.id) || !window.confirm('Have you confirmed submission with every counter and checked the spooler? Mark submitted and delete the stored file? This will not print again.')) return
+    try {
+      await changeCloud(job,'processing','printed')
+      setJobs(prev=>prev.map(j=>j.id===job.id ? {...j,status:'completed',message:'Submission confirmed by operator'} : j))
+    } catch { alert('Could not confirm. Check the latest queue.') }
+  }
+
+  async function previewCloud(job: PrintJob) {
+    try {
+      const {data,error} = await supabase.storage.from('temp_docs').createSignedUrl(checkedPath(job),60)
+      if (error) throw error
+      window.open(data.signedUrl,'_blank','noopener,noreferrer')
+    } catch { alert('Unable to open this shop document.') }
+  }
+
   const handleAcceptCloudJob = async (job: PrintJob) => {
     if (!job.file_url) return
     const targetPrinter = getJobPrinter(job.color_mode)
@@ -1270,10 +1327,11 @@ export default function App() {
     )
 
     try {
-      // 1. Download file bytes from Supabase Storage
-      const res = await fetch(job.file_url)
-      if (!res.ok) throw new Error(`Download failed: ${res.statusText}`)
-      const arrayBuffer = await res.arrayBuffer()
+      const path = checkedPath(job)
+      await changeCloud(job,'pending','processing')
+      const {data,error} = await supabase.storage.from('temp_docs').download(path)
+      if (error || !data || !data.size || data.size > 50*1024*1024) throw Error('Check document size or storage permission')
+      const arrayBuffer = await data.arrayBuffer()
       const bytes = Array.from(new Uint8Array(arrayBuffer))
 
       // 2. Submit to local print queue
@@ -1300,24 +1358,15 @@ export default function App() {
       // 3. Print the document
       await invoke('print_file', { jobId: localJobId, printer: targetPrinter })
 
-      // 4. Update status in Supabase table
-      if (job.cloud_job_id) {
-        await supabase
-          .from('print_jobs')
-          .update({ status: 'printed' })
-          .eq('id', job.cloud_job_id)
-
-        // 5. Automatically delete file from temp_docs storage bucket!
-        await deleteTempDoc(job.file_url)
-      }
+      await changeCloud(job,'processing','printed')
 
       setJobs(prev =>
-        prev.map(j => (j.id === job.id ? { ...j, status: 'completed', message: `Printed on ${targetPrinter}` } : j))
+        prev.map(j => (j.id === job.id ? { ...j, status: 'completed', message: `Submitted to ${targetPrinter}` } : j))
       )
     } catch (err: unknown) {
       console.error('Cloud print execution failed:', err)
       setJobs(prev =>
-        prev.map(j => (j.id === job.id ? { ...j, status: 'error', message: `Print failed: ${String(err)}` } : j))
+        prev.map(j => (j.id === job.id ? { ...j, status: 'error', message: `Review spooler before retrying. ${String(err)}` } : j))
       )
     } finally {
       inFlight.current.delete(job.id)
@@ -1329,16 +1378,9 @@ export default function App() {
     if (job.channel === 'cloud') {
       if (job.cloud_job_id) {
         try {
-          await supabase
-            .from('print_jobs')
-            .update({ status: 'rejected' })
-            .eq('id', job.cloud_job_id)
-
-          if (job.file_url) {
-            await deleteTempDoc(job.file_url)
-          }
+          await changeCloud(job,'pending','rejected')
         } catch (e) {
-          console.warn('Reject error:', e)
+          alert('Order changed or rejection denied. Refresh the queue.'); return
         }
       }
       setJobs(prev => prev.map(j => (j.id === job.id ? { ...j, status: 'canceled', message: 'Rejected' } : j)))
@@ -1362,28 +1404,28 @@ export default function App() {
     setUpdateStatus('checking')
     setUpdateError('')
     try {
-      const res = await fetch('https://api.github.com/repos/imnootan/nearbyprint-web/releases/latest', {
+      const res = await fetch('https://api.github.com/repos/cybercafe78486-blip/nearbyprint-web/releases/latest', {
         headers: { Accept: 'application/vnd.github+json' },
       })
       if (res.status === 404) {
         // No formal GitHub release published yet — check tags as fallback
-        const tagRes = await fetch('https://api.github.com/repos/imnootan/nearbyprint-web/tags')
+        const tagRes = await fetch('https://api.github.com/repos/cybercafe78486-blip/nearbyprint-web/tags')
         if (!tagRes.ok) throw new Error('Could not check releases')
         const tags = (await tagRes.json()) as Array<{ name: string }>
         if (!tags || tags.length === 0) {
-          setLatestRelease({ tag: `v${appVersion}`, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
+          setLatestRelease({ tag: `v${appVersion}`, url: 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases' })
           setUpdateStatus('up-to-date')
           return
         }
         const latestTag = tags[0].name
-        setLatestRelease({ tag: latestTag, url: 'https://github.com/imnootan/nearbyprint-web/releases' })
+        setLatestRelease({ tag: latestTag, url: 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases' })
         setUpdateStatus(isVersionNewer(latestTag, appVersion) ? 'available' : 'up-to-date')
         return
       }
       if (!res.ok) throw new Error(`GitHub API error (${res.status})`)
       const data = await res.json()
       const tag = String(data.tag_name || `v${appVersion}`)
-      const url = String(data.html_url || 'https://github.com/imnootan/nearbyprint-web/releases/latest')
+      const url = String(data.html_url || 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases/latest')
       setLatestRelease({ tag, url, name: data.name })
 
       setUpdateStatus(isVersionNewer(tag, appVersion) ? 'available' : 'up-to-date')
@@ -1400,24 +1442,13 @@ export default function App() {
     setIsRejectingAll(true)
     try {
       const cloudJobs = pendingList.filter(j => j.channel === 'cloud' && j.cloud_job_id)
-      const cloudIds = cloudJobs.map(j => j.cloud_job_id as string)
-      if (cloudIds.length > 0) {
-        await supabase
-          .from('print_jobs')
-          .update({ status: 'rejected' })
-          .in('id', cloudIds)
-
-        await Promise.all(
-          cloudJobs.map(j => (j.file_url ? deleteTempDoc(j.file_url) : Promise.resolve(false)))
-        )
-      }
-
+      for (const job of cloudJobs) await handleRejectJob(job)
       const localJobs = pendingList.filter(j => j.channel !== 'cloud')
       for (const lj of localJobs) {
         await invoke('cancel_job', { jobId: Number(lj.id) }).catch(() => {})
       }
 
-      const rejectedIds = new Set(pendingList.map(j => j.id))
+      const rejectedIds = new Set(localJobs.map(j => j.id))
       setJobs(prev =>
         prev.map(j => (rejectedIds.has(j.id) ? { ...j, status: 'canceled', message: 'Rejected (Bulk)' } : j))
       )
@@ -1454,11 +1485,15 @@ export default function App() {
   const pendingLocalJobs = pendingJobs.filter(j => j.channel !== 'cloud')
 
   const filteredJobs = jobs.filter(j => {
+    if (stage !== 'all' && stage !== j.status) return false
+    if (![j.name,j.customer,j.user,j.device,j.id].join(' ').toLowerCase().includes(search.trim().toLowerCase())) return false
     if (queueFilter === 'cloud') return j.channel === 'cloud'
     if (queueFilter === 'wifi') return j.channel !== 'cloud'
     return true
   })
 
+  if (sort==='name') filteredJobs.sort((a,b)=>a.name.localeCompare(b.name))
+  if (sort==='waiting') filteredJobs.sort((a,b)=>Number(b.status==='pending')-Number(a.status==='pending'))
   const wirelessIppUrl = `ipp://${activeIp}:${activePort}/ipp/print`
 
   if (authLoading) {
@@ -1466,7 +1501,7 @@ export default function App() {
       <div className="min-h-screen bg-background text-foreground flex flex-col items-center justify-center">
         <LogoLoader
           size={160}
-          label="Loading NearbyPrint…"
+          label="Loading Sam Auto Print…"
           labelClassName="text-xs font-semibold text-muted-foreground uppercase tracking-wider"
         />
       </div>
@@ -1478,10 +1513,10 @@ export default function App() {
       <div className="min-h-screen bg-background text-foreground flex items-center justify-center p-4">
         <div className="w-full max-w-sm bg-card border border-border rounded-2xl p-6 shadow-2xl flex flex-col gap-5 text-center">
           <div className="flex flex-col items-center gap-3">
-            <img src="/logo.png" alt="NearbyPrint Logo" className="w-16 h-16 rounded-2xl shadow-md object-contain bg-white p-1" />
+            <img src="/logo.png" alt="Sam Auto Print Logo" className="w-16 h-16 rounded-2xl shadow-md object-contain bg-white p-1" />
             <div>
               <div className="flex items-center justify-center gap-2">
-                <h1 className="text-xl font-bold tracking-tight">NearbyPrint</h1>
+                <h1 className="text-xl font-bold tracking-tight">Sam Auto Print</h1>
                 <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-500 border border-indigo-500/30">
                   BETA
                 </span>
@@ -1607,16 +1642,20 @@ export default function App() {
     )
   }
 
+  if (showPhotoPrint) {
+    return <PhotoPrintEditor onBack={() => setShowPhotoPrint(false)} />
+  }
+
   return (
     <>
     <div id="app-main-ui" className="min-h-screen bg-background text-foreground flex flex-col font-sans transition-colors duration-200">
       {/* Header */}
-      <header className="flex items-center justify-between px-6 py-3.5 border-b border-border bg-card/60 backdrop-blur-md sticky top-0 z-30">
+      <header className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-b border-border bg-card/60 backdrop-blur-md sticky top-0 z-30">
         <div className="flex items-center gap-3">
-          <img src="/logo.png" alt="NearbyPrint" className="w-9 h-9 rounded-xl shadow-sm object-contain bg-white p-0.5" />
+          <img src="/logo.png" alt="Sam Auto Print" className="w-9 h-9 rounded-xl shadow-sm object-contain bg-white p-0.5" />
           <div className="flex flex-col">
             <div className="flex items-center gap-2">
-              <h1 className="text-lg font-bold tracking-tight">NearbyPrint</h1>
+              <h1 className="text-lg font-bold tracking-tight">Sam Auto Print</h1>
               <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-500 dark:text-indigo-400 border border-indigo-500/30 uppercase tracking-wider">
                 BETA
               </span>
@@ -1646,7 +1685,7 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Button
             variant="ghost"
             size="icon"
@@ -1670,6 +1709,14 @@ export default function App() {
           >
             <HelpCircle className="w-4 h-4 text-sky-500" />
             <span className="hidden sm:inline">Help</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowPhotoPrint(true)}
+            className="gap-2 h-9 font-medium shadow-sm"
+          >
+            <span>Photo Print</span>
           </Button>
           <Button
             variant="outline"
@@ -2021,6 +2068,52 @@ export default function App() {
           </div>
         </section>
 
+        <section aria-label="Counter overview" className="mb-5 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-teal-950 text-white p-4 sm:p-6 shadow-lg">
+          <header className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="uppercase tracking-widest text-[11px] font-semibold text-teal-300">Counter overview</p>
+              <h2 className="text-xl font-bold mt-1">{pendingJobs.length ? pendingJobs.length+' waiting for approval' : 'No orders waiting'}</h2>
+            </div>
+            <button className="bg-teal-300 text-slate-950 font-semibold rounded-xl px-4 py-3 text-sm hover:bg-teal-200" onClick={()=>setShowPhotoPrint(true)}>Passport studio ↗</button>
+          </header>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-5">
+            {(['pending','printing','completed','error'] as const).map(key=>
+              <button key={key} onClick={()=>{setStage(stage===key?'all':key); setQueueFilter('all');setSearch('')}} aria-pressed={stage===key}
+                className={'text-left p-3 rounded-xl border hover:bg-white/10 '+(stage===key?'border-teal-300 bg-teal-300/10':'border-white/10 bg-white/5')}>
+                <span className="block text-xs text-slate-300">{statusLabel[key]}</span>
+                <strong className="text-2xl tabular-nums">{jobs.filter(j=>j.status===key).length}</strong>
+              </button>)}
+          </div>
+          <div className="flex flex-wrap gap-x-5 gap-y-2 py-4 text-xs text-slate-200">
+            {(['bw','color'] as const).map(mode=>{
+              const name = getJobPrinter(mode)
+              const printer = usablePrinters.find(p=>p.name===name)
+              return <span key={mode} className="break-all"><b className={printer?.online?'text-teal-300':'text-amber-300'}>{mode==='bw'?'B&W':'Color'} · {printer?.online?'Online':printer?'Offline':name?'Unverified':'Unassigned'}</b> {name}</span>
+            })}
+            <span>{supabaseError?'Cloud query failed':isCloudConnected?'Realtime connected':'Realtime disconnected'}</span>
+          </div>
+          <details className="border-t border-white/15 pt-3 text-sm">
+            <summary className="cursor-pointer text-teal-200">Quick estimate · local only</summary>
+            <div className="grid grid-cols-2 sm:grid-cols-4 items-end gap-3 mt-3">
+              {['Pages','Copies','₹ per page'].map((title,i)=><label key={title} className="text-xs">{title}
+                <input type="number" min={i===2?0:1} step={i===2?0.01:1} className="block w-full bg-slate-800 rounded-lg p-2 mt-1" value={quote[i]} onChange={e=>setQuote(quote.map((v,k)=>k===i?e.target.value:v))}/>
+              </label>)}
+              <output className="text-xl font-bold text-teal-200 break-all">{estimate(+quote[0],+quote[1],parseFloat(quote[2]))}</output>
+            </div>
+          </details>
+        </section>
+        <div className="grid sm:grid-cols-[1fr_auto_auto_auto] gap-2 mb-4 text-sm">
+          <input type="search" aria-label="Search queue" className="min-w-0 rounded-xl border bg-card p-3" placeholder="Search customer, file or order…" value={search} onChange={e=>setSearch(e.target.value)}/>
+          <select aria-label="Job status" className="rounded-xl border bg-card p-3" value={stage} onChange={e=>setStage(e.target.value)}>
+            <option value="all">All statuses</option>
+            {Object.entries(statusLabel).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+          </select>
+          <select aria-label="Sort queue" className="rounded-xl border bg-card p-3" value={sort} onChange={e=>setSort(e.target.value)}>
+            <option value="queue">Queue order</option><option value="waiting">Waiting first</option><option value="name">File A–Z</option>
+          </select>
+          <button onClick={()=>{setSearch('');setStage('all');setSort('queue');setQueueFilter('all')}}>Reset ({filteredJobs.length}/{jobs.length})</button>
+        </div>
+
         {/* SECTION 3: DUAL-CHANNEL PRINT QUEUE */}
         <section className="flex flex-col gap-3 mb-6">
           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 ml-1">
@@ -2153,7 +2246,7 @@ export default function App() {
                         ) : isSafeHttpUrl(job.file_url) ? (
                           <button
                             type="button"
-                            onClick={() => window.open(job.file_url, '_blank', 'noopener,noreferrer')}
+                            onClick={() => previewCloud(job)}
                             title="View Cloud Document"
                             className="p-3 bg-indigo-500/10 text-indigo-500 rounded-xl shrink-0 cursor-pointer transition-all hover:scale-105"
                           >
@@ -2236,14 +2329,15 @@ export default function App() {
                       </span>
                     </div>
 
-                    {/* Action Bar for Pending Jobs */}
+                    {job.channel==='cloud' && job.status==='printing' && !inFlight.current.has(job.id) &&
+                      <button onClick={()=>reconcile(job)} className="rounded-lg border border-amber-500 p-2 text-sm">Review spooler · confirm prior submission</button>}
                     {job.status === 'pending' && (
                       <div className="flex items-center justify-end gap-2 border-t border-border/50 pt-2.5 mt-1">
                         {job.file_url && (
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => window.open(job.file_url, '_blank')}
+                            onClick={() => previewCloud(job)}
                             className="gap-1.5 h-8 text-xs"
                           >
                             <ExternalLink className="w-3.5 h-3.5" /> View Doc
@@ -2784,7 +2878,7 @@ export default function App() {
             <div className="p-5 overflow-y-auto flex flex-col gap-4 text-xs">
               <div className="p-4 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex flex-col gap-1.5">
                 <span className="font-bold text-sm text-indigo-500">
-                  NearbyPrint Support — Developed by {siteConfig.creator.name}
+                  Sam Auto Print Support — Developed by {siteConfig.creator.name}
                 </span>
                 <p className="text-muted-foreground leading-relaxed">
                   Commercial SaaS Print Counter &amp; LAN Printer Bridge for Indian Print Shops &amp; CSC Centers.
@@ -2836,19 +2930,19 @@ export default function App() {
                 </a>
               </div>
 
-              {/* Support / Donate NearbyPrint — Scan to Pay + Live Supporters */}
+              {/* Support / Donate Sam Auto Print — Scan to Pay + Live Supporters */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="p-4 rounded-xl bg-muted/40 border border-border flex flex-col items-center text-center gap-2.5">
                   <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                     <Heart className="w-3.5 h-3.5 text-rose-500 fill-rose-500" />
-                    Donate / Support NearbyPrint
+                    Donate / Support Sam Auto Print
                   </span>
                   <div className="p-2 rounded-2xl bg-gradient-to-br from-indigo-500/15 via-white to-purple-500/15 border border-border shadow-md">
                     <div className="p-2 bg-white rounded-xl shadow-sm">
                       {!qrImgError ? (
                         <img
                           src={siteConfig.support.qrImagePath}
-                          alt="Support NearbyPrint UPI QR"
+                          alt="Support Sam Auto Print UPI QR"
                           onError={() => setQrImgError(true)}
                           className="w-36 max-h-48 object-contain rounded-lg mx-auto"
                         />
@@ -2978,7 +3072,7 @@ export default function App() {
                 <h3 className="font-bold text-foreground text-xs uppercase tracking-wider">Quick Troubleshooting Guide</h3>
                 <div className="p-3 rounded-xl bg-muted/30 border border-border flex flex-col gap-2 leading-relaxed text-muted-foreground">
                   <div>
-                    <strong className="text-foreground">1. Customer sees &ldquo;Counter Offline&rdquo;:</strong> Keep this NearbyPrint Desktop app open on your shop PC. It sends a live heartbeat every 30 seconds.
+                    <strong className="text-foreground">1. Customer sees &ldquo;Counter Offline&rdquo;:</strong> Keep this Sam Auto Print desktop app open on your shop PC. It sends a live heartbeat every 30 seconds.
                   </div>
                   <div>
                     <strong className="text-foreground">2. Printer not printing:</strong> Check <em>Dual Printer Assignment</em> and make sure your physical printer (HP LaserJet / Epson / Canon) is selected instead of Microsoft Print to PDF.
@@ -3031,7 +3125,7 @@ export default function App() {
         </div>
 
         <div style={{ fontSize: '32px', fontWeight: 900, color: '#1e1b4b', margin: '0 0 4px', letterSpacing: '-0.5px' }}>
-          NearbyPrint
+          Sam Auto Print
         </div>
 
         <div
@@ -3042,7 +3136,7 @@ export default function App() {
             marginBottom: '22px',
           }}
         >
-          {shopName || 'NearbyPrint Counter'}
+          {shopName || 'Sam Auto Print Counter'}
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'center', margin: '20px 0' }}>

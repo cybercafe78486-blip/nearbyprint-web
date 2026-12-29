@@ -1,6 +1,6 @@
 [package]
 name = "nearby-print"
-version = "0.2.0"
+version = "0.3.0"
 description = "A minimalist app to share a wired printer over local Wi-Fi."
 authors = ["you"]
 edition = "2021"
@@ -27,7 +27,8 @@ tauri-plugin-single-instance = "2"
 # `POST http://<host>:8631/api/relay-print` on the local network, so TLS, the
 # cookie store and the charset decoder are all switched off - a print job
 # should not drag a TLS stack into a binary that never speaks HTTPS.
-reqwest = { version = "0.13", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "multipart"] }
+keyring = { version = "3", features = ["windows-native"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

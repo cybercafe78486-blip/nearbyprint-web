@@ -1,6 +1,6 @@
 {
-  "productName": "Nearby Print",
-  "version": "0.1.0",
+  "productName": "Sam Auto Print",
+  "version": "0.3.0",
   "identifier": "com.nearbyprint.app",
   "bundle": {
     "active": true,
@@ -28,7 +28,7 @@
   "app": {
     "windows": [
       {
-        "title": "Nearby Print",
+        "title": "Sam Auto Print",
         "width": 800,
         "height": 700,
         "resizable": true,

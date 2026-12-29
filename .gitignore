@@ -33,3 +33,4 @@ Thumbs.db
 *.bak
 855.txt
 src-tauri/bin/sumatrapdfcache/
+.vercel

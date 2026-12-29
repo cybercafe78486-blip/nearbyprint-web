@@ -63,10 +63,10 @@ export default function DownloadPage() {
           </span>
 
           <h1 className="mt-5 text-4xl font-semibold tracking-tight text-[#1d1d1f] sm:text-5xl">
-            NearbyPrint Desktop App
+            Sam Auto Print Desktop App
           </h1>
           <p className="mx-auto mt-4 max-w-2xl text-base text-[#6e6e73]">
-            Turn any Windows or macOS shop computer into a zero-cable, QR-powered wireless print counter in under 2 minutes.
+            Turn any Windows shop computer into a zero-cable, QR-powered wireless print counter in under 2 minutes.
           </p>
 
           {/* Windows & macOS Download Cards */}
@@ -99,7 +99,7 @@ export default function DownloadPage() {
                 </div>
                 <h2 className="mt-5 text-2xl font-semibold text-[#1d1d1f]">macOS (Apple Silicon &amp; Intel)</h2>
                 <p className="mt-2 text-sm text-[#6e6e73]">
-                  Universal Disk Image (.dmg) for macOS 12 Monterey and newer. Native AirPrint &amp; CUPS printer support.
+                  This release includes a Windows installer only. Check the release list for future Mac builds.
                 </p>
               </div>
               <a
@@ -109,7 +109,7 @@ export default function DownloadPage() {
                 className="mt-8 inline-flex items-center justify-center gap-2 rounded-full bg-[#1d1d1f] px-6 py-3 text-sm font-medium text-white hover:bg-[#333336]"
               >
                 <Download className="h-4 w-4" />
-                Download for macOS ({release.version})
+                View releases
               </a>
             </div>
           </div>
@@ -135,7 +135,7 @@ export default function DownloadPage() {
             <ol className="mt-5 space-y-4 text-sm text-[#6e6e73]">
               <li className="flex gap-3">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0071e3] text-xs font-semibold text-white">1</span>
-                <span><strong className="text-[#1d1d1f]">Install &amp; Launch:</strong> Run the NearbyPrint installer on your counter PC and choose your B&amp;W and Color printers.</span>
+                <span><strong className="text-[#1d1d1f]">Install &amp; Launch:</strong> Run the Sam Auto Print installer on your counter PC and choose your B&amp;W and Color printers.</span>
               </li>
               <li className="flex gap-3">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#0071e3] text-xs font-semibold text-white">2</span>
@@ -152,7 +152,7 @@ export default function DownloadPage() {
             <h3 className="text-xl font-semibold text-[#1d1d1f]">System Requirements</h3>
             <ul className="mt-5 space-y-3 text-sm text-[#6e6e73]">
               {[
-                'Windows 10 / Windows 11 (64-bit) or macOS 12+',
+                'Windows 10 / Windows 11 (64-bit)',
                 'Any Canon, HP, Epson, Brother, or Ricoh USB / Wi-Fi / LAN printer',
                 '4 GB RAM and 150 MB free disk space',
                 'Internet connection for Cloud QR orders (Local LAN works offline too)',

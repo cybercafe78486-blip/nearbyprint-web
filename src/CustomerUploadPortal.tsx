@@ -8,7 +8,7 @@ import { LogoLoader } from './components/LogoLoader'
 // -------------------------------------------------------------
 const I18N = {
   en: {
-    portalTitle: 'NearbyPrint Self-Service',
+    portalTitle: 'Sam Auto Print Self-Service',
     langLabel: 'हिन्दी',
     cloudBadge: 'Cloud Online',
     customerNameLabel: 'Customer Name',
@@ -78,7 +78,7 @@ const I18N = {
     alertUploadFail: 'Print upload failed. Please try again.',
   },
   hi: {
-    portalTitle: 'NearbyPrint सेल्फ़-सर्विस',
+    portalTitle: 'Sam Auto Print सेल्फ़-सर्विस',
     langLabel: 'English',
     cloudBadge: 'क्लाउड ऑनलाइन',
     customerNameLabel: 'ग्राहक का नाम',
@@ -150,7 +150,8 @@ const I18N = {
 }
 
 // -------------------------------------------------------------
-// Adobe Scan Local Adaptive Threshold & Shadow Removal Filter
+// Adobe Scan Illumination Normalization & Photo-Safe Filter
+// Preserves faces/photos on ID cards & documents while lifting shadows
 // -------------------------------------------------------------
 function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'color' | 'original') {
   if (filterType === 'original') return
@@ -167,7 +168,7 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
     gray[j] = Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])
   }
 
-  // Fast Summed Area Table (Integral Image) for O(1) local mean
+  // Fast Summed Area Table (Integral Image) for O(1) large-radius illumination map
   const rowW = w + 1
   const integral = new Int32Array(rowW * (h + 1))
   for (let y = 0; y < h; y++) {
@@ -181,7 +182,8 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
     }
   }
 
-  const radius = Math.max(14, Math.min(36, Math.round(Math.min(w, h) / 32)))
+  // Large radius avoids harsh halos around faces/photos while still removing page shadows
+  const radius = Math.max(24, Math.min(64, Math.round(Math.min(w, h) / 14)))
 
   for (let y = 0; y < h; y++) {
     const y0 = Math.max(0, y - radius)
@@ -198,25 +200,29 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
 
       const idx = dRow + (x * 4)
       const g = gray[gRow + x]
-      const ratio = g / (localMean + 1e-4)
+
+      // Strong Adobe Scan-style illumination normalization: removes hand/phone shadows
+      // on paper while keeping faces/photos smooth and natural
+      const bgTarget = 242
+      const normScale = Math.min(2.35, Math.max(0.9, bgTarget / Math.max(55, localMean)))
+      const liftFactor = 0.22 + 0.78 * normScale
 
       if (filterType === 'bw') {
-        let val: number
-        if (ratio >= 0.88) {
-          val = 255
-        } else if (ratio <= 0.65) {
-          val = Math.max(0, Math.round((ratio / 0.65) * 45))
-        } else {
-          val = Math.round(45 + ((ratio - 0.65) / 0.23) * 210)
-        }
+        // Shadow-free Crisp B&W: lifts shadowed paper to white while preserving photo/face shading
+        const lifted = Math.min(255, g * liftFactor)
+        // Levels stretch so shadowed paper becomes clean white and text stays crisp black
+        const val = Math.max(0, Math.min(255, Math.round(((lifted - 18) * 255) / 208)))
         data[idx] = val
         data[idx + 1] = val
         data[idx + 2] = val
       } else if (filterType === 'color') {
-        const factor = ratio >= 0.88 ? (255 / Math.max(1, g)) : Math.min(1.4, 1.0 / Math.max(0.45, ratio))
-        data[idx] = Math.min(255, Math.round(data[idx] * factor))
-        data[idx + 1] = Math.min(255, Math.round(data[idx + 1] * factor))
-        data[idx + 2] = Math.min(255, Math.round(data[idx + 2] * factor))
+        // Shadow-free Magic Color: removes dark shadows & whitens paper while keeping colors natural
+        const rVal = Math.max(0, Math.min(255, Math.round(((data[idx] * liftFactor - 12) * 255) / 225)))
+        const gVal = Math.max(0, Math.min(255, Math.round(((data[idx + 1] * liftFactor - 12) * 255) / 225)))
+        const bVal = Math.max(0, Math.min(255, Math.round(((data[idx + 2] * liftFactor - 12) * 255) / 225)))
+        data[idx] = rVal
+        data[idx + 1] = gVal
+        data[idx + 2] = bVal
       }
     }
   }
@@ -1227,7 +1233,7 @@ export default function CustomerUploadPortal() {
 
       if (latestShop && !isShopLive((latestShop as ShopRecord).last_active_at)) {
         setIsShopOnline(false)
-        alert('Shop Counter is currently Offline. Please ask the shopkeeper to open NearbyPrint.')
+        alert('Shop Counter is currently Offline. Please ask the shopkeeper to open Sam Auto Print.')
         setIsSubmitting(false)
         return
       }
@@ -1357,7 +1363,7 @@ export default function CustomerUploadPortal() {
       {/* Top Header */}
       <header className="bg-[#131b2e] border-b border-[#1e293b] sticky top-0 z-30 px-4 py-3 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2.5">
-          <img src="/logo.png" alt="NearbyPrint" className="w-8 h-8 rounded-lg shadow-sm object-contain bg-white p-0.5" />
+          <img src="/logo.png" alt="Sam Auto Print" className="w-8 h-8 rounded-lg shadow-sm object-contain bg-white p-0.5" />
           <div>
             <div className="font-bold text-sm leading-tight text-white flex items-center gap-1.5">
               <span>{t.portalTitle}</span>
@@ -1407,7 +1413,7 @@ export default function CustomerUploadPortal() {
             </div>
             <h2 className="text-lg font-bold text-white">Counter Offline</h2>
             <p className="text-sm text-slate-300 leading-relaxed">
-              Shop Counter is currently Offline. Please ask the shopkeeper to open NearbyPrint.
+              Shop Counter is currently Offline. Please ask the shopkeeper to open Sam Auto Print.
             </p>
             <button
               type="button"
@@ -2012,7 +2018,7 @@ export default function CustomerUploadPortal() {
               <div className="text-[9px] uppercase tracking-wider text-slate-500 font-semibold mb-0.5">
                 Advertisement
               </div>
-              <div className="text-xs font-semibold text-slate-200">NearbyPrint Smart Self-Service</div>
+              <div className="text-xs font-semibold text-slate-200">Sam Auto Print Smart Self-Service</div>
               <div className="text-[11px] text-slate-400">Fast · 100% Private · Zero WhatsApp Hassle</div>
             </div>
 

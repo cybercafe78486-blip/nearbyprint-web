@@ -49,7 +49,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
           >
             <img
               src="/logo.png"
-              alt="NearbyPrint Logo"
+              alt="Sam Auto Print Logo"
               className="h-7 w-7 rounded-lg object-contain shadow-sm ring-1 ring-black/5"
             />
             <span className="text-[15px] font-semibold tracking-tight text-[#1d1d1f]">
@@ -162,7 +162,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
               <ul className="space-y-2 text-xs">
                 <li><button type="button" onClick={() => go('/guides')} className="hover:text-[#1d1d1f]">Printing Guides</button></li>
                 <li><button type="button" onClick={() => go('/help')} className="hover:text-[#1d1d1f]">Help & Troubleshooting</button></li>
-                <li><button type="button" onClick={() => go('/about')} className="hover:text-[#1d1d1f]">About NearbyPrint</button></li>
+                <li><button type="button" onClick={() => go('/about')} className="hover:text-[#1d1d1f]">About Sam Auto Print</button></li>
               </ul>
             </div>
             <div>
@@ -217,7 +217,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
 
             <div className="mx-auto inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-3 py-1 text-[11px] font-semibold text-rose-600">
               <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500" />
-              Support NearbyPrint
+              Support Sam Auto Print
             </div>
 
             <h3 className="mt-3 text-lg font-semibold text-[#1d1d1f]">
@@ -232,7 +232,7 @@ export const SiteLayout: React.FC<SiteLayoutProps> = ({ children, activePath = '
                 {!qrImgError ? (
                   <img
                     src={siteConfig.support.qrImagePath}
-                    alt="Support NearbyPrint UPI QR"
+                    alt="Support Sam Auto Print UPI QR"
                     onError={() => setQrImgError(true)}
                     className="w-44 max-h-56 rounded-lg object-contain mx-auto"
                   />

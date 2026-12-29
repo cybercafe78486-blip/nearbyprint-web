@@ -390,7 +390,9 @@ impl Default for AppState {
 }
 
 fn hostname() -> String {
-    hostname::get().map(|h| h.to_string_lossy().to_string()).unwrap_or_else(|_| "PC".into())
+    hostname::get()
+        .map(|h| h.to_string_lossy().to_string())
+        .unwrap_or_else(|_| "PC".into())
 }
 
 #[derive(Clone)]
@@ -455,7 +457,11 @@ fn lan_ipv4s() -> Vec<String> {
     }
     // Prioritize standard Wi-Fi router subnets
     out.sort_by_key(|ip| {
-        if ip.starts_with("192.168.1.") || ip.starts_with("192.168.0.") || ip.starts_with("192.168.29.") || ip.starts_with("192.168.31.") {
+        if ip.starts_with("192.168.1.")
+            || ip.starts_with("192.168.0.")
+            || ip.starts_with("192.168.29.")
+            || ip.starts_with("192.168.31.")
+        {
             0
         } else if ip.starts_with("192.168.") {
             1
@@ -677,7 +683,12 @@ fn parse_printer_statuses(stdout: &str) -> HashMap<String, bool> {
         }
     };
     rows.into_iter()
-        .map(|r| (r.name.to_lowercase(), is_printer_online(r.work_offline, r.printer_status)))
+        .map(|r| {
+            (
+                r.name.to_lowercase(),
+                is_printer_online(r.work_offline, r.printer_status),
+            )
+        })
         .collect()
 }
 
@@ -685,10 +696,16 @@ fn parse_printer_statuses(stdout: &str) -> HashMap<String, bool> {
 /// freeze the printer list.
 #[cfg(windows)]
 fn platform_printer_statuses() -> HashMap<String, bool> {
-    let mut args: Vec<String> = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    let mut args: Vec<String> = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
     args.push(PS_PRINTER_STATUS_SCRIPT.to_string());
 
     match run_hidden(Path::new("powershell"), &args, Duration::from_secs(8)) {
@@ -743,7 +760,9 @@ async fn get_printers(state: tauri::State<'_, AppState>) -> Result<Vec<PrinterIn
 }
 
 #[tauri::command]
-async fn get_available_printers(state: tauri::State<'_, AppState>) -> Result<Vec<PrinterInfo>, String> {
+async fn get_available_printers(
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<PrinterInfo>, String> {
     get_printers(state).await
 }
 
@@ -775,12 +794,21 @@ fn check_firewall_status() -> bool {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let out = Command::new("netsh")
-            .args(["advfirewall", "firewall", "show", "rule", "name=NearbyPrint - allow TCP 8631", "verbose"])
+            .args([
+                "advfirewall",
+                "firewall",
+                "show",
+                "rule",
+                "name=NearbyPrint - allow TCP 8631",
+                "verbose",
+            ])
             .creation_flags(CREATE_NO_WINDOW)
             .output();
         if let Ok(output) = out {
             let text = String::from_utf8_lossy(&output.stdout);
-            if text.contains("NearbyPrint - allow TCP 8631") && text.contains("Enabled:                              Yes") {
+            if text.contains("NearbyPrint - allow TCP 8631")
+                && text.contains("Enabled:                              Yes")
+            {
                 for line in text.lines() {
                     if let Some(val) = line.strip_prefix("Program:") {
                         let trimmed = val.trim();
@@ -1333,9 +1361,7 @@ fn get_server_status(state: tauri::State<'_, AppState>) -> ServerStatusResponse 
 /// always generated, but elevated and silent, and brings the result back to a
 /// single button - no script to copy, no URL to edit, no Add Printer wizard.
 #[tauri::command]
-async fn add_windows_printer(
-    state: tauri::State<'_, AppState>,
-) -> Result<String, String> {
+async fn add_windows_printer(state: tauri::State<'_, AppState>) -> Result<String, String> {
     let url = state.server_url.lock().unwrap().trim().to_string();
     if url.is_empty() {
         return Err("Turn on Wireless Broadcasting first - Windows has nothing to probe.".into());
@@ -1354,7 +1380,10 @@ async fn add_windows_printer(
     }
     let name = state.printer_name.lock().unwrap().clone();
 
-    run_elevated_script("NearbyPrint-Setup.ps1", &powershell_setup_script(&ip, &name))
+    run_elevated_script(
+        "NearbyPrint-Setup.ps1",
+        &powershell_setup_script(&ip, &name),
+    )
 }
 
 /// Writes `script` to the setup folder, runs it through PowerShell - the
@@ -1412,7 +1441,11 @@ fn run_elevated_script(file_name: &str, script: &str) -> Result<String, String> 
             .map(str::trim)
             .filter(|line| line.starts_with(prefix))
             .collect();
-        let line = if use_last { matches.last() } else { matches.first() };
+        let line = if use_last {
+            matches.last()
+        } else {
+            matches.first()
+        };
         line.map(|line| line[prefix.len()..].trim().to_string())
     };
 
@@ -1598,6 +1631,32 @@ impl PaperSize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColorMode {
+    Auto,
+    Color,
+    Monochrome,
+}
+
+impl ColorMode {
+    fn from_str_opt(value: Option<&str>, default: Self) -> Self {
+        match value.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+            Some("color") => Self::Color,
+            Some("monochrome" | "bw" | "black-and-white" | "black_and_white") => Self::Monochrome,
+            Some("auto") => Self::Auto,
+            _ => default,
+        }
+    }
+
+    fn as_header(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Color => "color",
+            Self::Monochrome => "monochrome",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PrintOptions {
     /// Clamped to 1..=999, the range `copies-supported` advertises.
     copies: u32,
@@ -1607,6 +1666,7 @@ struct PrintOptions {
     orientation: i32,
     /// Target paper size from web/cloud portals (`Auto` for IPP jobs).
     paper_size: PaperSize,
+    color_mode: ColorMode,
 }
 
 /// RFC 8011 4.2.14 `orientation-requested` values this printer honours.
@@ -1625,6 +1685,7 @@ impl Default for PrintOptions {
             copies: 1,
             orientation: ORIENTATION_PORTRAIT,
             paper_size: PaperSize::Auto,
+            color_mode: ColorMode::Auto,
         }
     }
 }
@@ -1644,10 +1705,15 @@ impl PrintOptions {
         let orientation = req_int(attrs, "orientation-requested")
             .filter(|o| (ORIENTATION_PORTRAIT..=ORIENTATION_REVERSE_PORTRAIT).contains(o))
             .unwrap_or(base.orientation);
+        let color_mode = req_str(attrs, "print-color-mode")
+            .as_deref()
+            .map(|v| ColorMode::from_str_opt(Some(v), base.color_mode))
+            .unwrap_or(base.color_mode);
         PrintOptions {
             copies,
             orientation,
             paper_size: base.paper_size,
+            color_mode,
         }
     }
 
@@ -1692,6 +1758,11 @@ impl PrintOptions {
             PaperSize::A4 => parts.push("paper=A4".into()),
             PaperSize::Legal => parts.push("paper=legal".into()),
             PaperSize::Auto | PaperSize::Photo4x6 => {}
+        }
+        match self.color_mode {
+            ColorMode::Color => parts.push("color".into()),
+            ColorMode::Monochrome => parts.push("monochrome".into()),
+            ColorMode::Auto => {}
         }
         parts.join(",")
     }
@@ -1760,7 +1831,14 @@ fn set_windows_default_printer(printer: &str) {
          if ($null -ne $p) {{ Invoke-CimMethod -InputObject $p -MethodName SetDefaultPrinter | Out-Null }}"
     );
     let _ = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &script,
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .output();
 }
@@ -1788,6 +1866,11 @@ fn print_image_windows(
         _ => "$false",
     };
     let paper_tag = options.paper_size.as_tag();
+    let color_setting = match options.color_mode {
+        ColorMode::Color => "$true",
+        ColorMode::Monochrome => "$false",
+        ColorMode::Auto => "$null",
+    };
 
     let script = format!(
         r#"$ErrorActionPreference = 'Stop';
@@ -1799,6 +1882,8 @@ $doc = New-Object System.Drawing.Printing.PrintDocument;
 $doc.PrinterSettings.PrinterName = $printer;
 if (-not $doc.PrinterSettings.IsValid) {{ throw "Printer invalid or not found: $printer" }};
 $doc.PrinterSettings.Copies = {copies};
+$colorSetting = {color_setting};
+if ($null -ne $colorSetting) {{ $doc.DefaultPageSettings.Color = $colorSetting }};
 $targetPaper = '{paper_tag}';
 if ($targetPaper -ne '') {{
     $matched = $null;
@@ -1918,22 +2003,17 @@ fn print_with_sidecar(
     let exe = sidecar_path(app)?;
     // `run_hidden` supplies both halves of "silent": no console window, and a
     // bounded wait so a stuck spooler cannot wedge the print pipeline.
-    let mut out = run_hidden(
-        &exe,
-        &sidecar_args(printer, path, options),
-        SIDECAR_TIMEOUT,
-    );
+    let mut out = run_hidden(&exe, &sidecar_args(printer, path, options), SIDECAR_TIMEOUT);
 
     // If -print-to failed (e.g. queues with parentheses like 'HP LaserJet (Shop)'),
     // retry with -print-to-default because the queue was set as Windows default.
     if let Some(ref o) = out {
         if !o.status.success() {
-            logln!("SumatraPDF -print-to failed ({:?}). Retrying with -print-to-default...", o.status);
-            out = run_hidden(
-                &exe,
-                &sidecar_default_args(path, options),
-                SIDECAR_TIMEOUT,
+            logln!(
+                "SumatraPDF -print-to failed ({:?}). Retrying with -print-to-default...",
+                o.status
             );
+            out = run_hidden(&exe, &sidecar_default_args(path, options), SIDECAR_TIMEOUT);
         }
     }
 
@@ -1997,10 +2077,16 @@ fn send_to_printer(
         .unwrap_or("")
         .to_lowercase();
 
-    let is_image = matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "bmp" | "webp" | "gif");
+    let is_image = matches!(
+        ext.as_str(),
+        "jpg" | "jpeg" | "png" | "bmp" | "webp" | "gif"
+    );
 
     if is_image {
-        logln!("Printing image '{}' to '{printer}' via Windows PrintDocument", path.display());
+        logln!(
+            "Printing image '{}' to '{printer}' via Windows PrintDocument",
+            path.display()
+        );
         return print_image_windows(printer, path, title, options);
     }
 
@@ -2012,7 +2098,10 @@ fn send_to_printer(
         if result.is_ok() {
             return Ok(String::new());
         }
-        logln!("Silent sidecar failed: {:?}. Falling back to shell print.", result);
+        logln!(
+            "Silent sidecar failed: {:?}. Falling back to shell print.",
+            result
+        );
     }
 
     logln!("Silent sidecar unavailable - falling back to Start-Process -Verb Print");
@@ -2045,11 +2134,6 @@ fn print_with_shell(printer: &str, path: &Path, title: &str) -> Result<(), Strin
 
     let file = path.to_string_lossy().replace('\'', "''");
     let printer_ps = printer.replace('\'', "''");
-    let title_ps: String = title
-        .replace('\'', "''")
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
     let script = format!(
         "$ErrorActionPreference = 'Stop'; \
          try {{ $p = Get-CimInstance -ClassName Win32_Printer -Filter \"Name='{printer_ps}'\"; \
@@ -2107,7 +2191,12 @@ fn send_to_printer(
 }
 
 #[cfg(not(windows))]
-fn run_lp(printer: &str, path: &Path, title: &str, options: PrintOptions) -> Result<String, String> {
+fn run_lp(
+    printer: &str,
+    path: &Path,
+    title: &str,
+    options: PrintOptions,
+) -> Result<String, String> {
     let mut cmd = Command::new("lp");
     cmd.arg("-d").arg(printer).arg("-t").arg(title);
     // CUPS honours both natively: `-n` is the copies count, `-o landscape`
@@ -2206,7 +2295,9 @@ async fn print_file(
     // is checked too - it is the one identity `Add to Windows` leaves behind.
     let device_name = state.printer_name.lock().unwrap().clone();
     if is_our_own_queue(&printer, &device_name)
-        || device_uri_of(&printer).map(|u| is_self_uri(&u)).unwrap_or(false)
+        || device_uri_of(&printer)
+            .map(|u| is_self_uri(&u))
+            .unwrap_or(false)
     {
         return Err(
             "'Nearby Print' on this PC points back at this app. Choose a real printer.".into(),
@@ -2215,13 +2306,16 @@ async fn print_file(
 
     let (path, title, options) = {
         let mut map = state.jobs.map.lock().unwrap();
-        let job = map.get_mut(&job_id).ok_or_else(|| "Unknown job".to_string())?;
+        let job = map
+            .get_mut(&job_id)
+            .ok_or_else(|| "Unknown job".to_string())?;
         if job.info.bytes == 0 || job.path.is_none() {
             return Err("No document received for this job yet".into());
         }
         if job.info.status == "completed" || job.info.status == "canceled" {
             return Err("Job already finished".into());
         }
+        if job.info.status == "printing" { return Err("Already submitted".into()); }
         job.info.status = "printing".into();
         job.info.message = format!("Sending ({}) to {printer}…", job.options.describe());
         job.info.printer = printer.clone();
@@ -2234,10 +2328,11 @@ async fn print_file(
 
     let app_c = app.clone();
     let printer_c = printer.clone();
-    let result =
-        tokio::task::spawn_blocking(move || send_to_printer(&app_c, &printer_c, &path, &title, options))
-            .await
-            .map_err(|e| e.to_string())?;
+    let result = tokio::task::spawn_blocking(move || {
+        send_to_printer(&app_c, &printer_c, &path, &title, options)
+    })
+    .await
+    .map_err(|e| e.to_string())?;
 
     match result {
         Ok(cups_id) => {
@@ -2248,7 +2343,7 @@ async fn print_file(
             let info = state.jobs.update(job_id, |j| {
                 if finished {
                     j.info.status = "completed".into();
-                    j.info.message = format!("Printed on {printer}");
+                    j.info.message = format!("Submitted to {printer}");
                     j.ipp_state = JOB_COMPLETED;
                     if let Some(p) = j.path.take() {
                         let _ = std::fs::remove_file(p);
@@ -2282,7 +2377,11 @@ async fn print_file(
 }
 
 #[tauri::command]
-fn cancel_job(app: tauri::AppHandle, state: tauri::State<'_, AppState>, job_id: u32) -> Result<(), String> {
+fn cancel_job(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    job_id: u32,
+) -> Result<(), String> {
     if let Some(path) = state.jobs.take_path(job_id) {
         let _ = std::fs::remove_file(path);
     }
@@ -2346,7 +2445,7 @@ async fn submit_cloud_job(
         file_path: Some(path_str),
         channel: Some("cloud".into()),
         customer: Some(customer),
-        color_mode: Some(color),
+        color_mode: Some(color.clone()),
         is_card: Some(false),
     };
 
@@ -2359,12 +2458,16 @@ async fn submit_cloud_job(
                 path: Some(path),
                 options: PrintOptions {
                     copies: copies_num,
-                    orientation: if orientation.as_deref().is_some_and(|o| o.eq_ignore_ascii_case("landscape")) {
+                    orientation: if orientation
+                        .as_deref()
+                        .is_some_and(|o| o.eq_ignore_ascii_case("landscape"))
+                    {
                         ORIENTATION_LANDSCAPE
                     } else {
                         ORIENTATION_PORTRAIT
                     },
                     paper_size: PaperSize::from_str_opt(paper_size.as_deref()),
+                    color_mode: ColorMode::from_str_opt(Some(&color), ColorMode::Monochrome),
                 },
                 ipp_state: JOB_PENDING,
             },
@@ -2518,7 +2621,9 @@ fn req_job_id(attrs: &IppAttributes) -> Option<u32> {
 
 fn add_to_group(group: &mut IppAttributeGroup, name: &str, value: IppValue) {
     if let Ok(n) = IppName::try_from(name) {
-        group.attributes_mut().insert(n.clone(), IppAttribute::new(n, value));
+        group
+            .attributes_mut()
+            .insert(n.clone(), IppAttribute::new(n, value));
     }
 }
 
@@ -2542,7 +2647,11 @@ fn add_job_group(resp: &mut IppRequestResponse, state: &IppState, job_id: u32, j
     let job_group = resp.attributes_mut().groups_mut().last_mut().unwrap();
     add_to_group(job_group, "job-id", IppValue::Integer(job_id as i32));
     add_to_group(job_group, "job-state", IppValue::Enum(job_state));
-    add_to_group(job_group, "job-state-reasons", IppValue::Keyword("none".try_into().unwrap()));
+    add_to_group(
+        job_group,
+        "job-state-reasons",
+        IppValue::Keyword("none".try_into().unwrap()),
+    );
     let host = if state.local_ip.is_empty() {
         "localhost".to_string()
     } else {
@@ -2551,7 +2660,11 @@ fn add_job_group(resp: &mut IppRequestResponse, state: &IppState, job_id: u32, j
     add_to_group(
         job_group,
         "job-uri",
-        IppValue::Uri(format!("ipp://{host}:{}/jobs/{job_id}", state.port).try_into().unwrap()),
+        IppValue::Uri(
+            format!("ipp://{host}:{}/jobs/{job_id}", state.port)
+                .try_into()
+                .unwrap(),
+        ),
     );
 }
 
@@ -2577,7 +2690,10 @@ fn rfc_job_state(internal: u16) -> i32 {
 /// RFC 8011 4.3.7: 7 (canceled), 8 (aborted) and 9 (completed) are terminal.
 /// A client whose job never reaches one of them asks about it indefinitely.
 fn is_terminal_job_state(rfc_state: i32) -> bool {
-    matches!(rfc_state, RFC_JOB_STATE_CANCELED | RFC_JOB_STATE_ABORTED | RFC_JOB_STATE_COMPLETED)
+    matches!(
+        rfc_state,
+        RFC_JOB_STATE_CANCELED | RFC_JOB_STATE_ABORTED | RFC_JOB_STATE_COMPLETED
+    )
 }
 
 /// `job-name` / `job-originating-user-name` on the job group `add_job_group`
@@ -2906,7 +3022,9 @@ fn start_discovery(app: tauri::AppHandle) -> Result<(), String> {
                             }
                             None => {
                                 list.push(host);
-                                list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+                                list.sort_by(|a, b| {
+                                    a.name.to_lowercase().cmp(&b.name.to_lowercase())
+                                });
                                 true
                             }
                         }
@@ -3022,7 +3140,9 @@ fn config_file(app: &tauri::AppHandle, name: &str) -> Option<PathBuf> {
 
 fn read_config(app: &tauri::AppHandle, name: &str) -> Option<String> {
     let path = config_file(app, name)?;
-    std::fs::read_to_string(path).ok().map(|s| s.trim().to_string())
+    std::fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
 }
 
 fn write_config(app: &tauri::AppHandle, name: &str, contents: &str) {
@@ -3378,9 +3498,9 @@ async fn start_broadcasting(
     let (tx, mut rx) = mpsc::channel::<()>(1);
     let addr = SocketAddr::from(([0, 0, 0, 0], IPP_PORT));
 
-    let listener = bind_listener_with_retry(addr).await.map_err(|e| {
-        remember_broadcast_error(&state, format!("Port {IPP_PORT} is busy: {e}"))
-    })?;
+    let listener = bind_listener_with_retry(addr)
+        .await
+        .map_err(|e| remember_broadcast_error(&state, format!("Port {IPP_PORT} is busy: {e}")))?;
 
     let router = ipp_router(ipp_state);
 
@@ -3508,7 +3628,10 @@ async fn web_print_post(
     };
 
     if body.is_empty() {
-        return reply(400, serde_json::json!({ "ok": false, "error": "Empty file received" }));
+        return reply(
+            400,
+            serde_json::json!({ "ok": false, "error": "Empty file received" }),
+        );
     }
 
     let header_str = |name: &str| {
@@ -3530,7 +3653,9 @@ async fn web_print_post(
         .clamp(1, 99);
 
     let color_mode = header_str("x-nearby-color").unwrap_or_else(|| "bw".into());
-    let is_card = header_str("x-nearby-is-card").map(|v| v == "true").unwrap_or(false);
+    let is_card = header_str("x-nearby-is-card")
+        .map(|v| v == "true")
+        .unwrap_or(false);
     let paper_size = PaperSize::from_str_opt(header_str("x-nearby-paper-size").as_deref());
     let orientation = if header_str("x-nearby-orientation")
         .as_deref()
@@ -3556,6 +3681,7 @@ async fn web_print_post(
         copies,
         orientation,
         paper_size,
+        color_mode: ColorMode::from_str_opt(Some(&color_mode), ColorMode::Monochrome),
     };
 
     let card_tag = if is_card { " [ID Card CR80]" } else { "" };
@@ -3579,7 +3705,11 @@ async fn web_print_post(
             card_tag,
             copies,
             if copies > 1 { "ies" } else { "y" },
-            if color_mode == "color" { "Color" } else { "B&W" },
+            if color_mode == "color" {
+                "Color"
+            } else {
+                "B&W"
+            },
             paper_tag
         ),
         printer: String::new(),
@@ -3606,25 +3736,27 @@ async fn web_print_post(
     emit_job(&state, &info, "new-print-job");
     logln!("WEB-PORTAL: received {size}B for customer '{customer}' -> Job {job_id}");
 
-    reply(200, serde_json::json!({
-        "ok": true,
-        "job_id": job_id,
-        "customer": customer,
-        "message": "Print queued at counter"
-    }))
+    reply(
+        200,
+        serde_json::json!({
+            "ok": true,
+            "job_id": job_id,
+            "customer": customer,
+            "message": "Print queued at counter"
+        }),
+    )
 }
 
 /// A GET is never a print job - it is a reachability probe from a client (or a
 /// browser) checking the URL before it commits to a POST. It used to be
 /// answered silently, which made "did *anything* at all reach us?" impossible
 /// to answer while chasing a client that insisted it was printing to us.
-async fn ipp_get(
-    connect: ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    uri: Uri,
-) -> Response {
+async fn ipp_get(connect: ConnectInfo<SocketAddr>, headers: HeaderMap, uri: Uri) -> Response {
     logln!("HTTP GET {} from {}", uri.path(), connect.0.ip());
-    let accept = headers.get("accept").and_then(|v| v.to_str().ok()).unwrap_or("");
+    let accept = headers
+        .get("accept")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     if uri.path() == "/portal" || uri.path() == "/upload" || accept.contains("text/html") {
         return portal_get().await;
     }
@@ -3723,7 +3855,13 @@ const STATUS_SERVICE_UNAVAILABLE: u16 = 0x0508;
 fn status_text(text: &str) -> String {
     let mut out: String = text
         .chars()
-        .map(|c| if c.is_ascii_graphic() || c == ' ' { c } else { '?' })
+        .map(|c| {
+            if c.is_ascii_graphic() || c == ' ' {
+                c
+            } else {
+                '?'
+            }
+        })
         .take(200)
         .collect();
     out.shrink_to_fit();
@@ -3758,6 +3896,7 @@ async fn send_document_to_host(
         // printed one portrait copy of every relayed job.
         .header("X-Nearby-Copies", options.copies.to_string())
         .header("X-Nearby-Orientation", options.orientation.to_string())
+        .header("X-Nearby-Color", options.color_mode.as_header())
         .body(document.to_vec())
         .send()
         .await
@@ -4003,9 +4142,8 @@ async fn relay_document(
                     Ok(())
                 }
                 LocalFallback::NoPrinter => {
-                    let message = format!(
-                        "{reason} (no printer selected on this PC to fall back to)"
-                    );
+                    let message =
+                        format!("{reason} (no printer selected on this PC to fall back to)");
                     Err(RelayFailure::Unreachable(message))
                 }
                 LocalFallback::Failed(e) => {
@@ -4107,7 +4245,15 @@ async fn relay_document(
     // `job_updated` for a job the client opened with Create-Job, `new-print-job`
     // for one that arrived with its payload attached - the two events the front
     // end already funnels into the same list.
-    emit_job(state, &info, if had_job { "job_updated" } else { "new-print-job" });
+    emit_job(
+        state,
+        &info,
+        if had_job {
+            "job_updated"
+        } else {
+            "new-print-job"
+        },
+    );
 
     Some(Ok(resp.to_bytes().to_vec()))
 }
@@ -4157,11 +4303,15 @@ async fn relay_print(
             .filter(|o| (ORIENTATION_PORTRAIT..=ORIENTATION_REVERSE_PORTRAIT).contains(o))
             .unwrap_or(ORIENTATION_PORTRAIT),
         paper_size: PaperSize::Auto,
+        color_mode: ColorMode::from_str_opt(header("x-nearby-color").as_deref(), ColorMode::Auto),
     };
 
     if body.is_empty() {
         logln!("RELAY: rejected an empty document from {source}");
-        return reply(400, serde_json::json!({ "ok": false, "error": "empty document" }));
+        return reply(
+            400,
+            serde_json::json!({ "ok": false, "error": "empty document" }),
+        );
     }
 
     let (path, filename, ext, size) = save_document_to_temp(&body, &format);
@@ -4177,7 +4327,9 @@ async fn relay_print(
     let device_name = state.printer_name.clone();
     let ours = !chosen.is_empty()
         && (is_our_own_queue(&chosen, &device_name)
-            || device_uri_of(&chosen).map(|u| is_self_uri(&u)).unwrap_or(false));
+            || device_uri_of(&chosen)
+                .map(|u| is_self_uri(&u))
+                .unwrap_or(false));
     let printer = if ours { String::new() } else { chosen.clone() };
 
     let job_id = next_job_id();
@@ -4297,7 +4449,11 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
     // IPP requests are 8-byte headers plus attribute groups; anything shorter
     // is malformed and must not reach the indexing below.
     if body.len() < 8 {
-        logln!("IPP: rejecting {}B request from {} (too short)", body.len(), peer.ip());
+        logln!(
+            "IPP: rejecting {}B request from {} (too short)",
+            body.len(),
+            peer.ip()
+        );
         return Err(400u16);
     }
 
@@ -4325,7 +4481,10 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
     let mut payload = reader.into_payload();
     let mut document = Vec::new();
     if let Err(e) = payload.read_to_end(&mut document) {
-        logln!("IPP: failed reading document payload from {}: {e}", peer.ip());
+        logln!(
+            "IPP: failed reading document payload from {}: {e}",
+            peer.ip()
+        );
         return Err(400u16);
     }
 
@@ -4363,7 +4522,10 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
             header.request_id,
         )
         .map_err(|_| 500u16)?;
-        logln!("IPP Validate-Job -> SuccessfulOk (0x0000) from {}", peer.ip());
+        logln!(
+            "IPP Validate-Job -> SuccessfulOk (0x0000) from {}",
+            peer.ip()
+        );
         return Ok(resp.to_bytes().to_vec());
     }
 
@@ -4376,8 +4538,10 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
     // the document can never go out, so the job is reported honestly below.
     let document_format = req_str(&attrs, "document-format").unwrap_or_default();
     let mut unprintable: Option<String> = None;
-    if matches!(operation_id, OP_PRINT_JOB | OP_SEND_DOCUMENT | OP_CREATE_JOB)
-        && !document.is_empty()
+    if matches!(
+        operation_id,
+        OP_PRINT_JOB | OP_SEND_DOCUMENT | OP_CREATE_JOB
+    ) && !document.is_empty()
     {
         match prepare_document(&document_format, &document) {
             Ok(Some(pdf)) => {
@@ -4423,9 +4587,11 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
             // document - it cannot find the job it is waiting on, asks again, and
             // once it has asked enough times submits the whole file a second time.
             // That is how a single print showed up in this server's log as five.
-            let which = req_str(&attrs, "which-jobs").unwrap_or_default().to_lowercase();
-            let limit = usize::try_from(req_int(&attrs, "limit").unwrap_or(i32::MAX))
-                .unwrap_or(usize::MAX);
+            let which = req_str(&attrs, "which-jobs")
+                .unwrap_or_default()
+                .to_lowercase();
+            let limit =
+                usize::try_from(req_int(&attrs, "limit").unwrap_or(i32::MAX)).unwrap_or(usize::MAX);
 
             let mut jobs: Vec<(u32, i32, String, String)> = {
                 let map = state.jobs.map.lock().unwrap();
@@ -4484,8 +4650,7 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
             // echo *its* job-id: answering with a freshly minted one makes the
             // spooler track a job that does not exist on either side.
             let requested = req_job_id(&attrs).filter(|&id| id > 0);
-            let known_job = requested
-                .filter(|id| state.jobs.map.lock().unwrap().contains_key(id));
+            let known_job = requested.filter(|id| state.jobs.map.lock().unwrap().contains_key(id));
             let had_job = known_job.is_some();
             let job_id = known_job.or(requested).unwrap_or_else(next_job_id);
 
@@ -4582,9 +4747,9 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
                     Some(reason) => {
                         logln!("IPP: job {job_id} stored but not printable: {reason}")
                     }
-                    None => logln!(
-                        "PRINT JOB RECEIVED SUCCESSFULLY! file={file_path} size={file_size}"
-                    ),
+                    None => {
+                        logln!("PRINT JOB RECEIVED SUCCESSFULLY! file={file_path} size={file_size}")
+                    }
                 }
                 emit = Some(("new-print-job", info));
             } else if is_create_job {
@@ -4630,8 +4795,7 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
                     // The template may have arrived (or changed) on this
                     // request even though the payload did not.
                     j.options = options;
-                    j.info.message =
-                        "Document transfer ended without a payload".to_string();
+                    j.info.message = "Document transfer ended without a payload".to_string();
                 }) {
                     logln!("IPP: job {job_id} received no document payload");
                     emit = Some(("job_updated", info));
@@ -4672,8 +4836,7 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
         }
 
         // 0x0004 (Validate-Job) is handled by the explicit early return above.
-        OP_CANCEL_JOB | OP_PRINT_URI
-        | OP_PAUSE_PRINTER | OP_RESUME_PRINTER | OP_PURGE_JOBS => {}
+        OP_CANCEL_JOB | OP_PRINT_URI | OP_PAUSE_PRINTER | OP_RESUME_PRINTER | OP_PURGE_JOBS => {}
 
         OP_GET_JOB_ATTRS => {
             // Answer with what the job is really doing, so Get-Jobs and
@@ -4693,8 +4856,7 @@ fn build_response(state: &IppState, body: &[u8], peer: SocketAddr) -> Result<Vec
             });
 
             let id = requested.unwrap_or(1);
-            let (job_state, name) =
-                known.unwrap_or((RFC_JOB_STATE_COMPLETED, format!("Job {id}")));
+            let (job_state, name) = known.unwrap_or((RFC_JOB_STATE_COMPLETED, format!("Job {id}")));
             add_job_group(&mut resp, state, id, job_state);
             add_job_name(&mut resp, &name, "unknown");
         }
@@ -4775,7 +4937,9 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         DelimiterTag::PrinterAttributes,
         IppAttribute::new(
             IppAttribute::PRINTER_URI_SUPPORTED.try_into().unwrap(),
-            IppValue::Array(vec![IppValue::Uri(printer_uri.to_string().try_into().unwrap())]),
+            IppValue::Array(vec![IppValue::Uri(
+                printer_uri.to_string().try_into().unwrap(),
+            )]),
         ),
     );
     attrs.add(
@@ -4788,7 +4952,9 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
     attrs.add(
         DelimiterTag::PrinterAttributes,
         IppAttribute::new(
-            IppAttribute::URI_AUTHENTICATION_SUPPORTED.try_into().unwrap(),
+            IppAttribute::URI_AUTHENTICATION_SUPPORTED
+                .try_into()
+                .unwrap(),
             IppValue::Array(vec![IppValue::Keyword("none".try_into().unwrap())]),
         ),
     );
@@ -4832,7 +4998,9 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         IppAttribute::new(
             IppAttribute::PRINTER_MORE_INFO.try_into().unwrap(),
             IppValue::Uri(
-                format!("http://{}:{}/", state.local_ip, state.port).try_into().unwrap(),
+                format!("http://{}:{}/", state.local_ip, state.port)
+                    .try_into()
+                    .unwrap(),
             ),
         ),
     );
@@ -4911,14 +5079,18 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
     attrs.add(
         DelimiterTag::PrinterAttributes,
         IppAttribute::new(
-            IppAttribute::NATURAL_LANGUAGE_CONFIGURED.try_into().unwrap(),
+            IppAttribute::NATURAL_LANGUAGE_CONFIGURED
+                .try_into()
+                .unwrap(),
             IppValue::NaturalLanguage("en".try_into().unwrap()),
         ),
     );
     attrs.add(
         DelimiterTag::PrinterAttributes,
         IppAttribute::new(
-            IppAttribute::GENERATED_NATURAL_LANGUAGE_SUPPORTED.try_into().unwrap(),
+            IppAttribute::GENERATED_NATURAL_LANGUAGE_SUPPORTED
+                .try_into()
+                .unwrap(),
             IppValue::NaturalLanguage("en".try_into().unwrap()),
         ),
     );
@@ -5026,19 +5198,27 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         "media-supported",
         keyword_list(&["iso_a4_210x297mm", "na_letter_8.5x11in"]),
     );
-    add_printer_attribute(attrs, "media-default", IppValue::Keyword("iso_a4_210x297mm".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "media-default",
+        IppValue::Keyword("iso_a4_210x297mm".try_into().unwrap()),
+    );
     add_printer_attribute(
         attrs,
         "media-source-supported",
         keyword_list(&["auto", "main", "manual"]),
     );
-    add_printer_attribute(attrs, "media-source-default", IppValue::Keyword("auto".try_into().unwrap()));
     add_printer_attribute(
         attrs,
-        "media-type-supported",
-        keyword_list(&["stationery"]),
+        "media-source-default",
+        IppValue::Keyword("auto".try_into().unwrap()),
     );
-    add_printer_attribute(attrs, "media-type-default", IppValue::Keyword("stationery".try_into().unwrap()));
+    add_printer_attribute(attrs, "media-type-supported", keyword_list(&["stationery"]));
+    add_printer_attribute(
+        attrs,
+        "media-type-default",
+        IppValue::Keyword("stationery".try_into().unwrap()),
+    );
     for name in [
         "media-left-margin-supported",
         "media-right-margin-supported",
@@ -5051,15 +5231,31 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
     add_printer_attribute(
         attrs,
         "printer-resolution-default",
-        IppValue::Resolution { cross_feed: 600, feed: 600, units: 3 },
+        IppValue::Resolution {
+            cross_feed: 600,
+            feed: 600,
+            units: 3,
+        },
     );
     add_printer_attribute(
         attrs,
         "printer-resolution-supported",
         IppValue::Array(vec![
-            IppValue::Resolution { cross_feed: 600, feed: 600, units: 3 },
-            IppValue::Resolution { cross_feed: 300, feed: 300, units: 3 },
-            IppValue::Resolution { cross_feed: 1200, feed: 1200, units: 3 },
+            IppValue::Resolution {
+                cross_feed: 600,
+                feed: 600,
+                units: 3,
+            },
+            IppValue::Resolution {
+                cross_feed: 300,
+                feed: 300,
+                units: 3,
+            },
+            IppValue::Resolution {
+                cross_feed: 1200,
+                feed: 1200,
+                units: 3,
+            },
         ]),
     );
     add_printer_attribute(attrs, "print-quality-supported", enum_list(&[3, 4, 5]));
@@ -5069,7 +5265,11 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         "print-color-mode-supported",
         keyword_list(&["auto", "color", "monochrome"]),
     );
-    add_printer_attribute(attrs, "print-color-mode-default", IppValue::Keyword("auto".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "print-color-mode-default",
+        IppValue::Keyword("auto".try_into().unwrap()),
+    );
     // Job-template defaults the driver reads before submitting.
     add_printer_attribute(attrs, "copies-default", IppValue::Integer(1));
     add_printer_attribute(
@@ -5082,21 +5282,37 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         "sides-supported",
         keyword_list(&["one-sided", "two-sided-long-edge", "two-sided-short-edge"]),
     );
-    add_printer_attribute(attrs, "sides-default", IppValue::Keyword("one-sided".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "sides-default",
+        IppValue::Keyword("one-sided".try_into().unwrap()),
+    );
     add_printer_attribute(attrs, "number-up-supported", int_list(&[1, 2, 4]));
     add_printer_attribute(attrs, "number-up-default", IppValue::Integer(1));
-    add_printer_attribute(attrs, "orientation-requested-supported", enum_list(&[3, 4, 5, 6]));
+    add_printer_attribute(
+        attrs,
+        "orientation-requested-supported",
+        enum_list(&[3, 4, 5, 6]),
+    );
     add_printer_attribute(attrs, "orientation-requested-default", IppValue::Enum(3));
     add_printer_attribute(attrs, "finishings-supported", enum_list(&[3]));
     add_printer_attribute(attrs, "finishings-default", IppValue::Enum(3));
     add_printer_attribute(attrs, "output-bin-supported", keyword_list(&["standard"]));
-    add_printer_attribute(attrs, "output-bin-default", IppValue::Keyword("standard".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "output-bin-default",
+        IppValue::Keyword("standard".try_into().unwrap()),
+    );
     add_printer_attribute(
         attrs,
         "print-scaling-supported",
         keyword_list(&["auto", "shrink-to-fit", "fit"]),
     );
-    add_printer_attribute(attrs, "print-scaling-default", IppValue::Keyword("auto".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "print-scaling-default",
+        IppValue::Keyword("auto".try_into().unwrap()),
+    );
     add_printer_attribute(
         attrs,
         "pdf-fit-to-page-supported",
@@ -5127,7 +5343,11 @@ fn add_printer_attrs(resp: &mut IppRequestResponse, state: &IppState, printer_ur
         "multiple-document-handling-default",
         IppValue::Keyword("separate-documents-collated-copies".try_into().unwrap()),
     );
-    add_printer_attribute(attrs, "compression-supported", IppValue::Keyword("none".try_into().unwrap()));
+    add_printer_attribute(
+        attrs,
+        "compression-supported",
+        IppValue::Keyword("none".try_into().unwrap()),
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -5168,7 +5388,9 @@ fn extension_for(format: &str, data: &[u8]) -> &'static str {
     if data.starts_with(b"\x89PNG") || f.contains("png") {
         return "png";
     }
-    if (data.starts_with(b"RIFF") && data.len() >= 12 && &data[8..12] == b"WEBP") || f.contains("webp") {
+    if (data.starts_with(b"RIFF") && data.len() >= 12 && &data[8..12] == b"WEBP")
+        || f.contains("webp")
+    {
         return "webp";
     }
     if f.contains("jpeg") || f.contains("jpg") {
@@ -5265,7 +5487,10 @@ fn postscript_to_pdf(data: &[u8]) -> Option<Vec<u8>> {
 
     if !converted {
         let _ = std::fs::remove_file(&dst);
-        logln!("Ghostscript could not convert PostScript ({})", gs.display());
+        logln!(
+            "Ghostscript could not convert PostScript ({})",
+            gs.display()
+        );
         return None;
     }
 
@@ -5420,6 +5645,192 @@ fn ensure_windows_firewall_rules() -> bool {
 
 // ---------------------------------------------------------------------------
 
+#[tauri::command]
+fn save_photoroom_api_key(api_key: String) -> Result<(), String> {
+    let api_key = api_key.trim();
+    if api_key.is_empty() {
+        return Err("API key cannot be empty.".into());
+    }
+
+    let entry = keyring::Entry::new("NearbyPrint", "photoroom_api_key")
+        .map_err(|e| format!("Secure storage unavailable: {e}"))?;
+
+    entry.set_password(api_key)
+        .map_err(|e| format!("Could not save API key securely: {e}"))
+}
+
+#[tauri::command]
+fn photoroom_api_key_configured() -> bool {
+    keyring::Entry::new("NearbyPrint", "photoroom_api_key")
+        .and_then(|entry| entry.get_password())
+        .map(|key| !key.trim().is_empty())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn photoroom_remove_background(
+    image_bytes: Vec<u8>,
+    filename: String,
+) -> Result<Vec<u8>, String> {
+    if image_bytes.is_empty() {
+        return Err("The selected image is empty.".into());
+    }
+    if image_bytes.len() > 25 * 1024 * 1024 {
+        return Err("Image exceeds the 25 MB limit.".into());
+    }
+
+    let entry = keyring::Entry::new("NearbyPrint", "photoroom_api_key")
+        .map_err(|e| format!("Secure storage unavailable: {e}"))?;
+    let api_key = entry.get_password()
+        .map_err(|_| "Photoroom API key is not configured. Open Photo Print settings.".to_string())?;
+
+    let extension = std::path::Path::new(&filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let mime = match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return Err("Unsupported image format.".into()),
+    };
+
+    let part = reqwest::multipart::Part::bytes(image_bytes)
+        .file_name(filename)
+        .mime_str(mime)
+        .map_err(|e| format!("Could not prepare image: {e}"))?;
+
+    let form = reqwest::multipart::Form::new()
+        .part("image_file", part);
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("Could not initialize secure connection: {e}"))?;
+
+    let response = client
+        .post("https://sdk.photoroom.com/v1/segment")
+        .header("x-api-key", api_key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("Photoroom connection failed: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let detail: String = body.chars().take(300).collect();
+        return Err(format!("Photoroom returned HTTP {status}: {detail}"));
+    }
+
+    let bytes = response.bytes().await
+        .map_err(|e| format!("Could not read processed image: {e}"))?;
+
+    if bytes.is_empty() {
+        return Err("Photoroom returned an empty image.".into());
+    }
+
+    Ok(bytes.to_vec())
+}
+
+#[tauri::command]
+fn save_photoroom_sandbox_api_key(sandbox_api_key: String) -> Result<(), String> {
+    let key = sandbox_api_key.trim();
+    if key.is_empty() {
+        return Err("Sandbox API key cannot be empty.".into());
+    }
+    let entry = keyring::Entry::new("NearbyPrint", "photoroom_sandbox_api_key")
+        .map_err(|e| format!("Secure storage unavailable: {e}"))?;
+    entry.set_password(key)
+        .map_err(|e| format!("Could not save sandbox key securely: {e}"))
+}
+
+#[tauri::command]
+fn photoroom_sandbox_api_key_configured() -> bool {
+    keyring::Entry::new("NearbyPrint", "photoroom_sandbox_api_key")
+        .and_then(|entry| entry.get_password())
+        .map(|key| !key.trim().is_empty())
+        .unwrap_or(false)
+}
+
+#[tauri::command]
+async fn photoroom_ai_enhance(
+    image_bytes: Vec<u8>,
+    filename: String,
+) -> Result<Vec<u8>, String> {
+    if image_bytes.is_empty() {
+        return Err("The selected image is empty.".into());
+    }
+    if image_bytes.len() > 25 * 1024 * 1024 {
+        return Err("Image exceeds the 25 MB limit.".into());
+    }
+
+    let entry = keyring::Entry::new("NearbyPrint", "photoroom_sandbox_api_key")
+        .map_err(|e| format!("Secure storage unavailable: {e}"))?;
+    let api_key = entry.get_password()
+        .map_err(|_| "Sandbox API key is not configured. Open Photo Print API settings.".to_string())?;
+
+    let extension = std::path::Path::new(&filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    let mime = match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return Err("Unsupported image format.".into()),
+    };
+
+    let part = reqwest::multipart::Part::bytes(image_bytes)
+        .file_name(filename)
+        .mime_str(mime)
+        .map_err(|e| format!("Could not prepare image: {e}"))?;
+
+    let form = reqwest::multipart::Form::new()
+        .part("imageFile", part)
+        .text("removeBackground", "true")
+        .text("background.color", "FFFFFF")
+        .text("lighting.mode", "ai.optimize-portrait")
+        .text("editWithAI.mode", "ai.auto")
+        .text("editWithAI.prompt", "Retouch this portrait for a formal passport photo. Keep all skin marks intact. Preserve the person's identity, facial structure, expression, age, hair and natural skin texture. Gently improve face brightness, clarity and even lighting without overexposure or beauty-filter effects. Do not reshape or regenerate facial features. Use a clean pure white background.")
+        .text("export.format", "png");
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(150))
+        .build()
+        .map_err(|e| format!("Could not initialize secure connection: {e}"))?;
+
+    let response = client
+        .post("https://image-api.photoroom.com/v2/edit")
+        .header("x-api-key", api_key)
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| format!("Photoroom AI connection failed: {e}"))?;
+
+    let status = response.status();
+    if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let detail: String = body.chars().take(400).collect();
+        return Err(format!("Photoroom AI returned HTTP {status}: {detail}"));
+    }
+
+    let bytes = response.bytes().await
+        .map_err(|e| format!("Could not read enhanced image: {e}"))?;
+
+    if bytes.is_empty() {
+        return Err("Photoroom returned an empty enhanced image.".into());
+    }
+
+    Ok(bytes.to_vec())
+}
+
 fn main() {
     #[cfg(all(windows, debug_assertions))]
     {
@@ -5505,7 +5916,12 @@ fn main() {
                 }
                 Err(_) => logln!("Relay: off - this PC prints what it receives itself"),
             }
-            let print_on = handle.state::<AppState>().selected_printer.lock().unwrap().clone();
+            let print_on = handle
+                .state::<AppState>()
+                .selected_printer
+                .lock()
+                .unwrap()
+                .clone();
             if !print_on.trim().is_empty() {
                 logln!("Relay: forwarded jobs print on '{print_on}'");
             }
@@ -5575,7 +5991,13 @@ fn main() {
             refresh_discovery,
             get_local_proxy_status,
             generate_client_script,
-            start_google_oauth
+            start_google_oauth,
+            save_photoroom_api_key,
+            photoroom_api_key_configured,
+            photoroom_remove_background,
+            save_photoroom_sandbox_api_key,
+            photoroom_sandbox_api_key_configured,
+            photoroom_ai_enhance
         ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application");
@@ -5693,8 +6115,9 @@ trailer<</Root 1 0 R>>\n\
     }
 
     fn parse(body: Vec<u8>) -> (IppHeader, IppAttributes) {
-        let (header, attrs, _reader) =
-            IppParser::new(std::io::Cursor::new(body)).parse_parts().unwrap();
+        let (header, attrs, _reader) = IppParser::new(std::io::Cursor::new(body))
+            .parse_parts()
+            .unwrap();
         (header, attrs)
     }
 
@@ -5720,10 +6143,16 @@ trailer<</Root 1 0 R>>\n\
     #[test]
     fn printer_attributes_advertise_exactly_pdf_and_octet_stream() {
         let state = test_state();
-        let (header, attrs) = exchange(&state, request(Operation::GetPrinterAttributes, 1, &[], &[]));
+        let (header, attrs) = exchange(
+            &state,
+            request(Operation::GetPrinterAttributes, 1, &[], &[]),
+        );
         assert_eq!(header.operation_or_status, StatusCode::SuccessfulOk as u16);
         assert_eq!(int_attr(&attrs, "printer-state"), Some(3));
-        assert_eq!(req_str(&attrs, "printer-name").as_deref(), Some("Test Printer"));
+        assert_eq!(
+            req_str(&attrs, "printer-name").as_deref(),
+            Some("Test Printer")
+        );
 
         // The handshake every Windows job is built from: exactly these two
         // formats and nothing else. A third entry - a raster, PostScript,
@@ -5742,7 +6171,12 @@ trailer<</Root 1 0 R>>\n\
             req_str(&attrs, "document-format-default").as_deref(),
             Some("application/pdf")
         );
-        for banned in ["image/urf", "image/pwg-raster", "application/postscript", "text/html"] {
+        for banned in [
+            "image/urf",
+            "image/pwg-raster",
+            "application/postscript",
+            "text/html",
+        ] {
             assert!(
                 !formats.iter().any(|f| f == banned),
                 "{banned} must never be advertised"
@@ -5791,7 +6225,10 @@ trailer<</Root 1 0 R>>\n\
         // printing to it - on Windows that is a queue pinned in Error while its
         // status polls against the same endpoint keep succeeding.
         let state = test_state();
-        let (_, attrs) = exchange(&state, request(Operation::GetPrinterAttributes, 1, &[], &[]));
+        let (_, attrs) = exchange(
+            &state,
+            request(Operation::GetPrinterAttributes, 1, &[], &[]),
+        );
 
         for name in [
             "printer-uri-supported",
@@ -5818,15 +6255,17 @@ trailer<</Root 1 0 R>>\n\
             );
         }
 
-        let up_time =
-            int_attr(&attrs, "printer-up-time").expect("printer-up-time must be present");
+        let up_time = int_attr(&attrs, "printer-up-time").expect("printer-up-time must be present");
         assert!(
             up_time >= 0,
             "printer-up-time counts elapsed seconds, so it cannot be negative"
         );
 
         // It is a *monotonic* counter: a later response may never report less.
-        let (_, later) = exchange(&state, request(Operation::GetPrinterAttributes, 2, &[], &[]));
+        let (_, later) = exchange(
+            &state,
+            request(Operation::GetPrinterAttributes, 2, &[], &[]),
+        );
         assert!(int_attr(&later, "printer-up-time").unwrap() >= up_time);
     }
 
@@ -5841,7 +6280,10 @@ trailer<</Root 1 0 R>>\n\
     #[test]
     fn printer_attributes_include_the_job_template_the_windows_driver_needs() {
         let state = test_state();
-        let (_, attrs) = exchange(&state, request(Operation::GetPrinterAttributes, 1, &[], &[]));
+        let (_, attrs) = exchange(
+            &state,
+            request(Operation::GetPrinterAttributes, 1, &[], &[]),
+        );
 
         for name in [
             // Media - the job ticket.
@@ -5927,7 +6369,11 @@ trailer<</Root 1 0 R>>\n\
         assert!(
             matches!(
                 req_attr(&attrs, "printer-resolution-default"),
-                Some(IppValue::Resolution { cross_feed: 600, feed: 600, .. })
+                Some(IppValue::Resolution {
+                    cross_feed: 600,
+                    feed: 600,
+                    ..
+                })
             ),
             "printer-resolution-default must keep its resolution syntax"
         );
@@ -5939,12 +6385,19 @@ trailer<</Root 1 0 R>>\n\
             "copies-supported must keep its range syntax"
         );
         assert!(
-            matches!(req_attr(&attrs, "print-quality-default"), Some(IppValue::Enum(4))),
+            matches!(
+                req_attr(&attrs, "print-quality-default"),
+                Some(IppValue::Enum(4))
+            ),
             "print-quality-default must stay an enum, not an integer"
         );
         assert!(int_attr(&attrs, "pages-per-minute").is_some());
         // Sanity: the RFC required set must not have been displaced.
-        for name in ["document-format-supported", "operations-supported", "printer-state"] {
+        for name in [
+            "document-format-supported",
+            "operations-supported",
+            "printer-state",
+        ] {
             assert!(req_attr(&attrs, name).is_some(), "{name} must not be lost");
         }
     }
@@ -5967,7 +6420,9 @@ trailer<</Root 1 0 R>>\n\
             "a shared label is exactly the collision that made two PCs resolve to one IP"
         );
         assert!(
-            label.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+            label
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
             "mDNS labels are DNS labels: [a-z0-9-] only, got {label}"
         );
         assert!(
@@ -5981,7 +6436,10 @@ trailer<</Root 1 0 R>>\n\
     #[test]
     fn request_id_is_echoed_back() {
         let state = test_state();
-        let (header, _) = exchange(&state, request(Operation::GetPrinterAttributes, 773, &[], &[]));
+        let (header, _) = exchange(
+            &state,
+            request(Operation::GetPrinterAttributes, 773, &[], &[]),
+        );
         assert_eq!(header.request_id, 773);
     }
 
@@ -5990,7 +6448,18 @@ trailer<</Root 1 0 R>>\n\
         // A Windows spooler will not clear the local job until the response
         // carries an id it can address, a state, and a URI it can poll.
         let state = test_state();
-        let (header, attrs) = exchange(&state, request(Operation::PrintJob, 2, &[("document-format", IppValue::MimeMediaType("application/pdf".try_into().unwrap()))], SAMPLE_PDF));
+        let (header, attrs) = exchange(
+            &state,
+            request(
+                Operation::PrintJob,
+                2,
+                &[(
+                    "document-format",
+                    IppValue::MimeMediaType("application/pdf".try_into().unwrap()),
+                )],
+                SAMPLE_PDF,
+            ),
+        );
         assert_eq!(header.operation_or_status, StatusCode::SuccessfulOk as u16);
         let job_id = int_attr(&attrs, "job-id").expect("job-id must be present");
         // 5 = processing: the bytes were accepted and the job has entered the
@@ -6003,8 +6472,7 @@ trailer<</Root 1 0 R>>\n\
             matches!(req_attr(&attrs, "job-state"), Some(IppValue::Enum(_))),
             "job-state must keep its enum syntax"
         );
-        let job_uri =
-            req_str(&attrs, "job-uri").expect("job-uri must be present");
+        let job_uri = req_str(&attrs, "job-uri").expect("job-uri must be present");
         assert_eq!(
             job_uri,
             format!("ipp://192.168.1.5:{IPP_PORT}/jobs/{job_id}"),
@@ -6029,14 +6497,35 @@ trailer<</Root 1 0 R>>\n\
     #[test]
     fn send_document_returns_a_job_group_the_client_can_poll() {
         let state = test_state();
-        let (header, attrs) = exchange(&state, request(Operation::SendDocument, 3, &[("job-id", IppValue::Integer(1)), ("last-document", IppValue::Boolean(true)), ("document-format", IppValue::MimeMediaType("application/pdf".try_into().unwrap()))], SAMPLE_PDF));
+        let (header, attrs) = exchange(
+            &state,
+            request(
+                Operation::SendDocument,
+                3,
+                &[
+                    ("job-id", IppValue::Integer(1)),
+                    ("last-document", IppValue::Boolean(true)),
+                    (
+                        "document-format",
+                        IppValue::MimeMediaType("application/pdf".try_into().unwrap()),
+                    ),
+                ],
+                SAMPLE_PDF,
+            ),
+        );
         // Same contract as Print-Job: a success status the spooler can read,
         // plus the three mandatory job attributes (RFC 8011 4.3.4).
         assert_eq!(header.operation_or_status, StatusCode::SuccessfulOk as u16);
         assert!(req_str(&attrs, "attributes-charset").is_some());
         assert!(req_str(&attrs, "attributes-natural-language").is_some());
-        assert!(int_attr(&attrs, "job-id").is_some(), "job-id must be present");
-        assert!(req_str(&attrs, "job-uri").is_some(), "job-uri must be present");
+        assert!(
+            int_attr(&attrs, "job-id").is_some(),
+            "job-id must be present"
+        );
+        assert!(
+            req_str(&attrs, "job-uri").is_some(),
+            "job-uri must be present"
+        );
         // 5 = processing: accepted and printing, not "already finished" the
         // instant the last document arrived.
         assert_eq!(int_attr(&attrs, "job-state"), Some(5));
@@ -6044,7 +6533,10 @@ trailer<</Root 1 0 R>>\n\
             matches!(req_attr(&attrs, "job-state"), Some(IppValue::Enum(_))),
             "job-state must keep its enum syntax"
         );
-        assert_eq!(req_str(&attrs, "job-state-reasons").as_deref(), Some("none"));
+        assert_eq!(
+            req_str(&attrs, "job-state-reasons").as_deref(),
+            Some("none")
+        );
         if let Some(p) = state.jobs.take_path(1) {
             let _ = std::fs::remove_file(p);
         }
@@ -6076,7 +6568,10 @@ trailer<</Root 1 0 R>>\n\
             "an advertised format must never be answered with an error status"
         );
         let job_id = int_attr(&attrs, "job-id").expect("job-id must be present");
-        assert!(req_str(&attrs, "job-uri").is_some(), "job-uri must be present");
+        assert!(
+            req_str(&attrs, "job-uri").is_some(),
+            "job-uri must be present"
+        );
         // 5 = processing: accepted and spooling. The client keeps polling
         // Get-Job-Attributes for the real 9 once the engine is done.
         assert_eq!(int_attr(&attrs, "job-state"), Some(5));
@@ -6109,7 +6604,10 @@ trailer<</Root 1 0 R>>\n\
                 &[
                     ("job-id", IppValue::Integer(4242)),
                     ("last-document", IppValue::Boolean(true)),
-                    ("document-format", IppValue::MimeMediaType("application/pdf".try_into().unwrap())),
+                    (
+                        "document-format",
+                        IppValue::MimeMediaType("application/pdf".try_into().unwrap()),
+                    ),
                 ],
                 SAMPLE_PDF,
             ),
@@ -6118,7 +6616,10 @@ trailer<</Root 1 0 R>>\n\
         assert_eq!(int_attr(&attrs, "job-id"), Some(4242));
         // 5 = processing: the document was accepted and is being printed.
         assert_eq!(int_attr(&attrs, "job-state"), Some(5));
-        assert!(req_str(&attrs, "job-uri").is_some(), "job-uri must be present");
+        assert!(
+            req_str(&attrs, "job-uri").is_some(),
+            "job-uri must be present"
+        );
         if let Some(p) = state.jobs.take_path(4242) {
             let _ = std::fs::remove_file(p);
         }
@@ -6132,11 +6633,20 @@ trailer<</Root 1 0 R>>\n\
         let state = test_state();
         let (header, attrs) = exchange(&state, request(Operation::CreateJob, 8, &[], &[]));
         assert_eq!(header.operation_or_status, StatusCode::SuccessfulOk as u16);
-        assert!(int_attr(&attrs, "job-id").is_some(), "job-id must be present");
-        assert!(req_str(&attrs, "job-uri").is_some(), "job-uri must be present");
+        assert!(
+            int_attr(&attrs, "job-id").is_some(),
+            "job-id must be present"
+        );
+        assert!(
+            req_str(&attrs, "job-uri").is_some(),
+            "job-uri must be present"
+        );
         // 3 = processing: the job is open and waiting for its document.
         assert_eq!(int_attr(&attrs, "job-state"), Some(3));
-        assert!(state.jobs.get_info(int_attr(&attrs, "job-id").unwrap() as u32).is_some());
+        assert!(state
+            .jobs
+            .get_info(int_attr(&attrs, "job-id").unwrap() as u32)
+            .is_some());
     }
 
     #[test]
@@ -6153,7 +6663,10 @@ trailer<</Root 1 0 R>>\n\
                 &[
                     ("job-id", IppValue::Integer(job_id)),
                     ("last-document", IppValue::Boolean(true)),
-                    ("document-format", IppValue::MimeMediaType("application/pdf".try_into().unwrap())),
+                    (
+                        "document-format",
+                        IppValue::MimeMediaType("application/pdf".try_into().unwrap()),
+                    ),
                 ],
                 SAMPLE_PDF,
             ),
@@ -6168,8 +6681,15 @@ trailer<</Root 1 0 R>>\n\
         // document has landed and the engine has it.
         assert_eq!(int_attr(&attrs, "job-state"), Some(5));
 
-        let info = state.jobs.get_info(job_id as u32).expect("job must be registered");
-        assert_eq!(info.bytes, SAMPLE_PDF.len() as u64, "payload must be stored");
+        let info = state
+            .jobs
+            .get_info(job_id as u32)
+            .expect("job must be registered");
+        assert_eq!(
+            info.bytes,
+            SAMPLE_PDF.len() as u64,
+            "payload must be stored"
+        );
         assert!(info.file_path.is_some(), "document must be on disk");
         if let Some(p) = state.jobs.take_path(job_id as u32) {
             let _ = std::fs::remove_file(p);
@@ -6182,10 +6702,19 @@ trailer<</Root 1 0 R>>\n\
         assert!(is_printer_online(Some(false), Some(3)), "idle");
         assert!(is_printer_online(Some(false), Some(4)), "printing");
         assert!(is_printer_online(Some(false), Some(5)), "warming up");
-        assert!(!is_printer_online(Some(true), Some(3)), "Use Printer Offline");
-        assert!(!is_printer_online(None, Some(7)), "hardware off / unreachable");
+        assert!(
+            !is_printer_online(Some(true), Some(3)),
+            "Use Printer Offline"
+        );
+        assert!(
+            !is_printer_online(None, Some(7)),
+            "hardware off / unreachable"
+        );
         assert!(!is_printer_online(None, Some(6)), "stopped printing");
-        assert!(is_printer_online(None, None), "unknown must never hide a queue");
+        assert!(
+            is_printer_online(None, None),
+            "unknown must never hide a queue"
+        );
     }
 
     #[test]
@@ -6226,7 +6755,11 @@ trailer<</Root 1 0 R>>\n\
 
     #[test]
     fn sidecar_falls_back_to_the_default_printer_when_none_is_named() {
-        let args = sidecar_args("   ", Path::new(r"C:\jobs\doc.pdf"), PrintOptions::default());
+        let args = sidecar_args(
+            "   ",
+            Path::new(r"C:\jobs\doc.pdf"),
+            PrintOptions::default(),
+        );
         assert_eq!(
             args,
             vec![
@@ -6379,7 +6912,10 @@ trailer<</Root 1 0 R>>\n\
         // The queue and the forward target are two different endpoints; the
         // relay route must never appear in anything Windows is asked to install.
         assert!(!script.contains("api/relay-print"));
-        assert!(!script.contains("{{"), "unsubstituted placeholder in a shipped script");
+        assert!(
+            !script.contains("{{"),
+            "unsubstituted placeholder in a shipped script"
+        );
         // Both install paths, the driver, and self-elevation - the same three
         // guarantees the network script makes.
         assert!(script.contains("-IppURL"));
@@ -6458,7 +6994,9 @@ trailer<</Root 1 0 R>>\n\
             .expect("an ephemeral loopback port must be bindable");
         let taken = first.local_addr().expect("the bound address must be known");
         let second = tokio::net::TcpListener::bind(taken).await;
-        let error = second.err().expect("the same port must refuse a second bind");
+        let error = second
+            .err()
+            .expect("the same port must refuse a second bind");
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
     }
 
@@ -6479,7 +7017,10 @@ trailer<</Root 1 0 R>>\n\
         let mut network = test_state();
         network.local_ip = "192.168.1.5".into();
         network.port = IPP_PORT;
-        assert_eq!(default_printer_uri(&network), "ipp://192.168.1.5:8631/ipp/print");
+        assert_eq!(
+            default_printer_uri(&network),
+            "ipp://192.168.1.5:8631/ipp/print"
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -6633,7 +7174,9 @@ trailer<</Root 1 0 R>>\n\
         // the wire, and the reply must stay bounded.
         let long = "x".repeat(500);
         assert_eq!(status_text(&long).len(), 200);
-        assert!(status_text("line\nbreak\tand\x00nul").bytes().all(|b| b >= 0x20));
+        assert!(status_text("line\nbreak\tand\x00nul")
+            .bytes()
+            .all(|b| b >= 0x20));
     }
 
     #[tokio::test]
@@ -6653,7 +7196,9 @@ trailer<</Root 1 0 R>>\n\
             )],
             SAMPLE_PDF,
         );
-        assert!(relay_document(&state, &with_payload, peer()).await.is_none());
+        assert!(relay_document(&state, &with_payload, peer())
+            .await
+            .is_none());
     }
 
     #[tokio::test]
@@ -6727,7 +7272,9 @@ trailer<</Root 1 0 R>>\n\
         let host_router = Router::new()
             .route(RELAY_PATH, post(relay_print))
             .with_state(Arc::new(host_state));
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             let _ = axum::serve(listener, host_router).await;
@@ -6800,7 +7347,9 @@ trailer<</Root 1 0 R>>\n\
         let host_router = Router::new()
             .route(RELAY_PATH, post(relay_print))
             .with_state(Arc::new(host_state));
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             let _ = axum::serve(listener, host_router).await;
@@ -6819,7 +7368,10 @@ trailer<</Root 1 0 R>>\n\
                     IppValue::MimeMediaType("application/pdf".try_into().unwrap()),
                 ),
                 ("copies", IppValue::Integer(3)),
-                ("orientation-requested", IppValue::Enum(ORIENTATION_LANDSCAPE)),
+                (
+                    "orientation-requested",
+                    IppValue::Enum(ORIENTATION_LANDSCAPE),
+                ),
             ],
             SAMPLE_PDF,
         );
@@ -6838,6 +7390,7 @@ trailer<</Root 1 0 R>>\n\
                 copies: 3,
                 orientation: ORIENTATION_LANDSCAPE,
                 paper_size: PaperSize::Auto,
+                color_mode: ColorMode::Auto,
             },
             "the host must print three landscape copies, not one portrait copy"
         );
@@ -6857,7 +7410,9 @@ trailer<</Root 1 0 R>>\n\
         let host_router = Router::new()
             .route(RELAY_PATH, post(relay_print))
             .with_state(Arc::new(host_state));
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             let _ = axum::serve(listener, host_router).await;
@@ -6932,8 +7487,14 @@ trailer<</Root 1 0 R>>\n\
     #[test]
     fn only_queues_that_feed_back_into_us_are_recognized_as_ours() {
         // `Add to Windows` names the queue after the device...
-        assert!(is_our_own_queue("NearbyPrint - Nootan", "NearbyPrint - Nootan"));
-        assert!(is_our_own_queue("NEARBYPRINT - NOOTAN", "NearbyPrint - Nootan"));
+        assert!(is_our_own_queue(
+            "NearbyPrint - Nootan",
+            "NearbyPrint - Nootan"
+        ));
+        assert!(is_our_own_queue(
+            "NEARBYPRINT - NOOTAN",
+            "NearbyPrint - Nootan"
+        ));
         // ...the relay client's virtual printer is fixed...
         assert!(is_our_own_queue(VIRTUAL_PRINTER_NAME, "Something else"));
         // ...and a device renamed after the queue was installed still leaves
@@ -6941,9 +7502,18 @@ trailer<</Root 1 0 R>>\n\
         assert!(is_our_own_queue("NearbyPrint - Office", "Office Printer"));
 
         // Everything a real printer can be called passes through untouched.
-        assert!(!is_our_own_queue("HP LaserJet (Shop)", "NearbyPrint - Nootan"));
-        assert!(!is_our_own_queue("EPSON L3210 Series", "NearbyPrint - Nootan"));
-        assert!(!is_our_own_queue("Microsoft Print to PDF", "NearbyPrint - Nootan"));
+        assert!(!is_our_own_queue(
+            "HP LaserJet (Shop)",
+            "NearbyPrint - Nootan"
+        ));
+        assert!(!is_our_own_queue(
+            "EPSON L3210 Series",
+            "NearbyPrint - Nootan"
+        ));
+        assert!(!is_our_own_queue(
+            "Microsoft Print to PDF",
+            "NearbyPrint - Nootan"
+        ));
         assert!(!is_our_own_queue("", "NearbyPrint - Nootan"));
         assert!(!is_our_own_queue("   ", "NearbyPrint - Nootan"));
     }
@@ -7084,7 +7654,10 @@ trailer<</Root 1 0 R>>\n\
         let ps = b"%!PS-Adobe-3.0\n/Helvetica findfont 24 scalefont setfont\n\
                    72 720 moveto (Nearby Print) show\nshowpage\n%%EOF\n";
         let pdf = postscript_to_pdf(ps).expect("ghostscript should render PostScript");
-        assert!(pdf.starts_with(b"%PDF"), "converted document must be a real PDF");
+        assert!(
+            pdf.starts_with(b"%PDF"),
+            "converted document must be a real PDF"
+        );
     }
 
     /// End-to-end check of feature 2 against this machine: hidden PowerShell
@@ -7137,7 +7710,10 @@ trailer<</Root 1 0 R>>\n\
             req_str(&attrs, "job-name").is_some(),
             "job-name is what lets the client pick its own job out of the list"
         );
-        assert!(req_str(&attrs, "job-uri").is_some(), "job-uri must be present");
+        assert!(
+            req_str(&attrs, "job-uri").is_some(),
+            "job-uri must be present"
+        );
         assert!(
             !is_terminal_job_state(job_state),
             "a job nobody printed yet must not read as finished"
@@ -7278,7 +7854,10 @@ trailer<</Root 1 0 R>>\n\
             );
         }
         assert_eq!(info.get_property_val_str("rp"), Some("ipp/print"));
-        assert_eq!(info.get_property_val_str("pdl"), Some("application/pdf,image/urf"));
+        assert_eq!(
+            info.get_property_val_str("pdl"),
+            Some("application/pdf,image/urf")
+        );
     }
 
     /// A service registered under the `_universal` AirPrint subtype still
@@ -7332,7 +7911,10 @@ trailer<</Root 1 0 R>>\n\
 
         let attrs = job_template(&[
             ("copies", IppValue::Integer(3)),
-            ("orientation-requested", IppValue::Enum(ORIENTATION_LANDSCAPE)),
+            (
+                "orientation-requested",
+                IppValue::Enum(ORIENTATION_LANDSCAPE),
+            ),
         ]);
         assert_eq!(
             PrintOptions::from_request(&attrs, PrintOptions::default()),
@@ -7340,6 +7922,7 @@ trailer<</Root 1 0 R>>\n\
                 copies: 3,
                 orientation: ORIENTATION_LANDSCAPE,
                 paper_size: PaperSize::Auto,
+                color_mode: ColorMode::Auto,
             }
         );
 
@@ -7363,6 +7946,7 @@ trailer<</Root 1 0 R>>\n\
             copies: 4,
             orientation: ORIENTATION_REVERSE_PORTRAIT,
             paper_size: PaperSize::Auto,
+            color_mode: ColorMode::Auto,
         };
         assert_eq!(
             PrintOptions::from_request(&job_template(&[]), carried),
@@ -7377,6 +7961,7 @@ trailer<</Root 1 0 R>>\n\
                 copies: 2,
                 orientation: ORIENTATION_REVERSE_PORTRAIT,
                 paper_size: PaperSize::Auto,
+                color_mode: ColorMode::Auto,
             }
         );
     }
@@ -7439,6 +8024,7 @@ trailer<</Root 1 0 R>>\n\
                 copies: 1,
                 orientation: ORIENTATION_PORTRAIT,
                 paper_size: PaperSize::Legal,
+                color_mode: ColorMode::Auto,
             }
             .sumatra_print_settings(),
             "paper=legal"
@@ -7478,9 +8064,10 @@ trailer<</Root 1 0 R>>\n\
                 ..PrintOptions::default()
             },
         );
-        let pos = fancy.iter().position(|a| a == "-print-settings").expect(
-            "-print-settings is how the copies and the orientation reach SumatraPDF",
-        );
+        let pos = fancy
+            .iter()
+            .position(|a| a == "-print-settings")
+            .expect("-print-settings is how the copies and the orientation reach SumatraPDF");
         assert_eq!(fancy[pos + 1], "3x,landscape");
         // Still last before the file: SumatraPDF reads every flag up to it.
         assert_eq!(fancy[pos + 2], "-exit-when-done");

@@ -1,6 +1,6 @@
 export const siteConfig = {
-  brandName: 'NearbyPrint',
-  domain: 'https://nearbyprint.in',
+  brandName: 'Sam Auto Print',
+  domain: 'https://nearbyprint-web.vercel.app',
   tagline: 'Print from anywhere in the shop. Zero cables. Zero Wi-Fi passwords.',
   creator: {
     name: 'Nootan Rajput',
@@ -16,13 +16,13 @@ export const siteConfig = {
     qrImagePath: '/donate-qr.png',
   },
   github: {
-    repoOwner: 'imnootan',
+    repoOwner: 'cybercafe78486-blip',
     repoName: 'nearbyprint-web',
-    releasesApiUrl: 'https://api.github.com/repos/imnootan/nearbyprint-web/releases/latest',
-    releasesPageUrl: 'https://github.com/imnootan/nearbyprint-web/releases/latest',
-    fallbackVersion: 'v0.2.0',
-    fallbackWindowsUrl: 'https://github.com/imnootan/nearbyprint-web/releases/latest',
-    fallbackMacUrl: 'https://github.com/imnootan/nearbyprint-web/releases/latest',
+    releasesApiUrl: 'https://api.github.com/repos/cybercafe78486-blip/nearbyprint-web/releases/latest',
+    releasesPageUrl: 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases/latest',
+    fallbackVersion: 'v0.3.0',
+    fallbackWindowsUrl: 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases/download/v0.3.0/Sam-Auto-Print-0.3.0-x64-setup.exe',
+    fallbackMacUrl: 'https://github.com/cybercafe78486-blip/nearbyprint-web/releases/latest',
   },
   adsense: {
     // Replace with your approved AdSense publisher ID (e.g. 'ca-pub-1234567890123456')
