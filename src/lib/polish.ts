@@ -18,34 +18,17 @@ export function refineMask(mask:Uint8ClampedArray,rgb:Uint8ClampedArray,w:number
   }
 }
 
-// Conservative neutral balance and edge-aware smoothing on the final print crop.
+// Edge-only sharpening preserves the original portrait colour and avoids smoothing identity details.
 export function polish(data:Uint8ClampedArray,w:number,h:number){
-  let red=0,green=0,blue=0,n=0
-  for(let i=0;i<data.length;i+=16){
-    if(data[i+3]<250)continue
-    const r=data[i],g=data[i+1],b=data[i+2]
-    if(Math.min(r,g,b)>115 && Math.max(r,g,b)<249 && Math.max(r,g,b)-Math.min(r,g,b)<34){
-      red+=r;green+=g;blue+=b;n++
-    }
-  }
-  const neutral=(red+green+blue)/3
-  const gains=[red,green,blue].map(c=>n>120?Math.min(1.055,Math.max(.945,1+.65*(neutral/c-1))):1)
-  const src=data.slice(),neighbors=[-4,4,-w*4,w*4]
+  const src=data.slice()
   for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){
     const i=(y*w+x)*4
     if(src[i+3]<245)continue
     for(let c=0;c<3;c++){
-      const v=src[i+c]
-      let sum=v,weight=1,all=0
-      for(const offset of neighbors){
-        const j=i+offset
-        const u=src[j+3]<245?v:src[j+c]
-        const k=1/(1+(v-u)*(v-u)/100)
-        sum+=u*k;weight+=k;all+=u
-      }
-      const edge=v-all/4
-      const adjusted=Math.abs(edge)<9?v*.42+.58*sum/weight:v+Math.max(-8,Math.min(8,edge*.23))
-      data[i+c]=adjusted*(1+(gains[c]-1)*Math.min(1,(255-v)/42))
+      const center=src[i+c]
+      const blur=(src[i-4+c]+src[i+4+c]+src[i-w*4+c]+src[i+w*4+c])/4
+      const edge=center-blur
+      if(Math.abs(edge)>2)data[i+c]=Math.max(0,Math.min(255,center+Math.max(-5,Math.min(5,edge*.32))))
     }
   }
 }
