@@ -194,6 +194,7 @@ function isSafeHttpUrl(url?: string | null): boolean {
 }
 
 export default function App() {
+  const [ticket,setTicket]=useState('')
   const [showPhotoPrint, setShowPhotoPrint] = useState(false)
   // Broadcast & network
   const [isBroadcasting, setIsBroadcasting] = useState(false)
@@ -2076,6 +2077,26 @@ const refreshStatus = async () => {
             </div>
             <button className="bg-teal-300 text-slate-950 font-semibold rounded-xl px-4 py-3 text-sm hover:bg-teal-200" onClick={()=>setShowPhotoPrint(true)}>Passport studio ↗</button>
           </header>
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer text-teal-200">OpenAI portrait · approve one customer</summary>
+            <p className="my-2">Paid API edit. Issue a private QR before the customer selects a portrait. A new QR replaces the previous unused approval.</p>
+            <button className="rounded-lg border p-2" onClick={async()=>{
+              setTicket('')
+              try{
+                const site=PERMANENT_PUBLIC_URL
+                const status=await fetch(site+'/api/portrait?shop='+encodeURIComponent(shop))
+                if(!status.ok || !(await status.json()).enabled)throw Error()
+                const {data,error}=await supabase.rpc('issue_portrait_code',{shop_ref:shop})
+                if(error || !data)throw Error()
+                setTicket(data)
+                setTimeout(()=>setTicket(old=>old===data?'':old),300000)
+              }catch{alert('Online edits require the server API key and shop approval setup.')}
+            }}>Issue 5-minute QR</button>
+            {ticket && <div className="mt-3">
+              <QRCodeSVG value={PERMANENT_PUBLIC_URL+'/upload?shop='+encodeURIComponent(shop)+'#portrait='+ticket} size={200} className="bg-white p-3"/>
+              <button className="mt-2" onClick={()=>setTicket('')}>Hide QR</button>
+            </div>}
+          </details>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-5">
             {(['pending','printing','completed','error'] as const).map(key=>
               <button key={key} onClick={()=>{setStage(stage===key?'all':key); setQueueFilter('all');setSearch('')}} aria-pressed={stage===key}

@@ -338,7 +338,9 @@ export default function CustomerUploadPortal() {
       return `Customer #${Math.floor(1000 + Math.random() * 9000)}`
     }
   })
-  const [mode, setMode] = useState<'card' | 'doc' | 'passport'>('card')
+  const [permission]=useState(()=>new URLSearchParams(location.hash.slice(1)).get('portrait')||'')
+  useEffect(()=>{if(permission)history.replaceState(null,'',location.pathname+location.search)},[permission])
+  const [mode, setMode] = useState<'card' | 'doc' | 'passport'>(permission?'passport':'card')
   const [portraits,setPortraits] = useState(6)
   const [strip,setStrip]=useState(true)
   const guide=useRef<HTMLCanvasElement>(null)
@@ -1511,7 +1513,7 @@ export default function CustomerUploadPortal() {
                   {one?'31.5 × 40.5 mm':'35 × 45 mm'}
                 </button>)}
               </div>}
-              <PassportSheet count={portraits} strip={strip} guide={guide} hindi={lang==='hi'} busy={isSubmitting} online={isShopOnline} send={handleSubmit}/>
+              <PassportSheet shop={shopId || ''} ticket={permission} count={portraits} strip={strip} guide={guide} hindi={lang==='hi'} busy={isSubmitting} online={isShopOnline} send={handleSubmit}/>
             </> : <>
             {/* Card Mode Section */}
             {mode === 'card' && (
@@ -2030,7 +2032,7 @@ export default function CustomerUploadPortal() {
             </>}
             {/* Footer Notice */}
             <p className="text-[11px] text-slate-400 text-center mt-3.5 leading-relaxed">
-              {t.privacyFooter}
+              {mode!=='passport' && t.privacyFooter}
             </p>
           </aside></div></>
          : (

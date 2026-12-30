@@ -1,3 +1,4 @@
+import {supabase} from './supabaseClient'
 import {sheetLayout} from './lib/sheetLayout'
 import {enhancePortrait, type Spot} from './lib/portrait'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
@@ -10,8 +11,8 @@ async function decode(blob: Blob) {
   finally {URL.revokeObjectURL(url)}
 }
 
-export default function PassportSheet({count,strip,guide,hindi,busy,online,send}:{
-  count:number; strip:boolean; guide:React.RefObject<HTMLCanvasElement | null>; online:boolean; hindi:boolean; busy:boolean; send:(pdf:Blob)=>Promise<void>
+export default function PassportSheet({shop,ticket,count,strip,guide,hindi,busy,online,send}:{
+  shop:string; ticket:string; count:number; strip:boolean; guide:React.RefObject<HTMLCanvasElement | null>; online:boolean; hindi:boolean; busy:boolean; send:(pdf:Blob)=>Promise<void>
 }) {
   const [photo,setPhoto]=useState<HTMLImageElement>()
   const [white,setWhite]=useState<HTMLImageElement>()
@@ -52,9 +53,60 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
       ctx.strokeRect(left,top,width,height)
     }
   }
-  const source=!before && cut && white ? white : photo
+  const [enabled,setEnabled]=useState(false)
+  const [owner,setOwner]=useState(false)
+  const [ai,setAi]=useState<HTMLImageElement>()
+  const [useAi,setUseAi]=useState(false)
+  const [approved,setApproved]=useState(false)
+  const [pending,setPending]=useState(false)
+  const [used,setUsed]=useState(false)
+  const active=!!ai && useAi
+  const source=before?photo:active?ai:cut && white?white:photo
+  useEffect(()=>{
+    let live=true
+    fetch('/api/portrait?shop='+encodeURIComponent(shop),{cache:'no-store'})
+      .then(r=>r.json()).then(async status=>{
+        if(!live || !status.enabled)return
+        setEnabled(true)
+        if(ticket)return
+        const {data}=await supabase.auth.getSession()
+        if(!data.session)return
+        const result=await supabase.from('shops').select('user_id').eq('shop_unique_id',shop).eq('user_id',data.session.user.id).maybeSingle()
+        if(live)setOwner(!!result.data)
+      }).catch(()=>{})
+    return ()=>{live=false}
+  },[shop,ticket])
+  async function onlineEdit(){
+    if(!enabled||!photo||loading||pending||busy||saving||(!owner&&(!ticket||used)))return
+    if(!window.confirm(t('Send this portrait to OpenAI via the shop server for a paid edit? Only continue with the person’s permission. AI can change faces.','क्या इस फोटो को सशुल्क एडिट के लिए दुकान के सर्वर से OpenAI को भेजने की अनुमति है? AI चेहरा बदल सकता है।')))return
+    const id=generation.current
+    setPending(true);setError('')
+    try{
+      const c=document.createElement('canvas')
+      const s=Math.min(1,1536/Math.max(photo.width,photo.height))
+      c.width=Math.round(photo.width*s);c.height=Math.round(photo.height*s)
+      const g=c.getContext('2d')!
+      g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(photo,0,0,c.width,c.height)
+      const image=c.toDataURL('image/jpeg',.91).split(',')[1]
+      const headers:Record<string,string>={'Content-Type':'application/json'}
+      if(owner){
+        const token=(await supabase.auth.getSession()).data.session?.access_token
+        if(!token)throw Error()
+        headers.Authorization='Bearer '+token
+      }
+      if(id!==generation.current)return
+      setUsed(true)
+      const response=await fetch('/api/portrait',{method:'POST',headers,body:JSON.stringify({shopId:shop,image,consent:true,code:ticket})})
+      if(!response.ok)throw Error()
+      const edited=await decode(await response.blob())
+      if(id!==generation.current)return
+      setAi(edited);setUseAi(true);setApproved(false);setBefore(false);setBrush(false)
+    }catch{if(id===generation.current)setError(t('Online edit failed. Check shop approval or API access. Local editing is available.','ऑनलाइन सुधार नहीं हुआ। दुकान से अनुमति जांचें। लोकल एडिट चालू है।'))}
+    finally{if(id===generation.current)setPending(false)}
+  }
   useEffect(()=>()=>{generation.current++},[])
   async function choose(file:File){
+    setAi(undefined);setUseAi(false);setApproved(false)
     selected.current=file
     const id=++generation.current
     setPhoto(undefined);setWhite(undefined);setCut(true);setLevel(78);setClean(true);setBefore(false);setBrush(false);setSpots([])
@@ -95,15 +147,15 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
     ctx.fillStyle='white';ctx.fillRect(0,0,view.width,view.height)
     ctx.imageSmoothingQuality='high'
     ctx.drawImage(source,(source.width-width)*x/100,(source.height-height)*y/100,width,height,0,0,view.width,view.height)
-    if(!before && (level || clean || spots.length)){
+    if(!active && !before && (level || clean || spots.length)){
       const frame=ctx.getImageData(0,0,view.width,view.height)
       enhancePortrait(frame.data,view.width,view.height,level,clean,spots)
       ctx.putImageData(frame,0,0)
     }
     if(guide.current)drawSheet(guide.current,view)
-  },[source,level,clean,before,spots,x,y,zoom,count,strip,guide])
+  },[active,source,level,clean,before,spots,x,y,zoom,count,strip,guide])
   async function output(upload:boolean){
-    if(before||!source||loading||busy||saving||!preview.current)return
+    if((active&&!approved)||pending||before||!source||loading||busy||saving||!preview.current)return
     const id=generation.current, version=revision.current
     setSaving(true)
     try{
@@ -121,7 +173,7 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
     }catch{setError(t('Unable to prepare PDF. Try again.','PDF नहीं बन सकी। फिर कोशिश करें।'))}
     finally{setSaving(false)}
   }
-  return <fieldset disabled={busy||saving} className="space-y-4 min-w-0">
+  return <fieldset disabled={pending||busy||saving} className="space-y-4 min-w-0">
     <div className="rounded-xl border border-teal-400/25 bg-teal-400/5 px-4 py-3">
       <strong className="text-sm text-teal-200">{t('Auto portrait enhancement','ऑटो फोटो सुधार')}</strong>
       <p className="mt-1 text-xs text-slate-300">{t('White background · Adaptive lighting · Small spot cleanup','सफेद बैकग्राउंड · चेहरे पर रोशनी · छोटे दाग साफ़')}</p>
@@ -135,6 +187,14 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
     {error && <p role="alert" className="text-amber-300 text-sm">{error}</p>}
     {photo && !white && !loading && selected.current && <button type="button" className="text-teal-200 text-sm" onClick={()=>{if(selected.current)void choose(selected.current)}}>{t('Retry background removal and reset edits','बैकग्राउंड फिर हटाएं और बदलाव रीसेट करें')}</button>}
     {photo && <>
+      <div className="p-3 space-y-2 rounded-xl border border-violet-400/40 bg-violet-500/10 text-sm">
+        <strong>OpenAI · {t('Studio portrait','स्टूडियो फोटो')}</strong>
+        {!enabled?<p className="text-xs text-slate-300">{t('Online editing is not configured. Free on-device editing is active.','ऑनलाइन सुविधा अभी बंद है। लोकल एडिट चालू है।')}</p>
+          :ai?<button type="button" className="block text-teal-200" onClick={()=>{setUseAi(!useAi);setBefore(false);setBrush(false)}}>{useAi?t('Use local version','लोकल फोटो देखें'):t('Use OpenAI version','OpenAI फोटो देखें')}</button>
+          :owner||ticket&&!used?<button disabled={loading||pending} type="button" className="block bg-violet-600 rounded-lg w-full p-3" onClick={onlineEdit}>{pending?t('Editing…','सुधार जारी है…'):t('Send to OpenAI · paid edit','OpenAI को भेजें · सशुल्क')}</button>
+          :<p>{t('Ask the shop for a one-use approval QR before selecting your photo.','फोटो चुनने से पहले दुकान से एक बार का QR लें।')}</p>}
+        {active && <label className="block text-xs"><input type="checkbox" checked={approved} onChange={e=>setApproved(e.target.checked)}/> {t('I checked the face against the original. AI edits may be rejected for official IDs.','मैंने असली चेहरे से मिलान किया है। सरकारी दस्तावेज़ में AI फोटो अस्वीकार हो सकती है।')}</label>}
+      </div>
       <div className="flex justify-between items-center text-sm">
         <strong>{before?t('Original','मूल फोटो'):t('Print preview','प्रिंट प्रीव्यू')}</strong>
         <button type="button" className="text-teal-300 py-2" aria-pressed={before} onClick={()=>{setBefore(!before);setBrush(false)}}>{before?t('Back to edits','सुधार देखें'):t('Compare original','मूल फोटो देखें')}</button>
@@ -151,7 +211,7 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
           {([[t('Zoom','ज़ूम'),zoom,setZoom],[t('Horizontal','दाएं-बाएं'),x,setX],[t('Vertical','ऊपर-नीचे'),y,setY]] as const).map(([label,v,set],i)=><label className="block" key={i}>{label}<input className="block mt-1 w-full accent-teal-300" type="range" min={i?0:100} max={i?100:220} value={v} onChange={e=>{setSpots([]);set(+e.target.value)}}/></label>)}
         </div>
       </div>
-      {before ? <p className="text-xs text-amber-200">{t('Return to edits to save or send.','सेव या भेजने के लिए सुधार पर वापस जाएं।')}</p> : <>
+      {before ? <p className="text-xs text-amber-200">{t('Return to edits to save or send.','सेव या भेजने के लिए सुधार पर वापस जाएं।')}</p> : active?null:<>
         <label className="block text-sm">{t('Face brightness','चेहरे की रोशनी')}<output className="float-right text-teal-200">{level}%</output>
           <input type="range" min="0" max="100" value={level} onChange={e=>setLevel(+e.target.value)}/>
         </label>
@@ -167,9 +227,9 @@ export default function PassportSheet({count,strip,guide,hindi,busy,online,send}
         <p className="text-xs text-slate-400">{brush?t('Tap a small spot on the photo. Changing the crop clears manual edits.','फोटो पर छोटा दाग छुएं। क्रॉप बदलने पर ये बदलाव हटेंगे।'):t('For official IDs, check the rules and keep identifying marks.','सरकारी दस्तावेज़ के लिए नियम देखें और पहचान के निशान रखें।')}</p>
       </>}
       <p className="text-xs text-slate-300">{count} × {layout.width} × {layout.height} mm · A4 · 300 dpi · {t('Print at actual size','असल आकार में प्रिंट करें')}</p>
-      <button type="button" disabled={before||loading} className="rounded-xl border border-slate-600 w-full p-3 text-sm disabled:opacity-40" onClick={()=>output(false)}>{t('Download A4 PDF','A4 PDF डाउनलोड करें')}</button>
-      <button type="button" disabled={before||loading||busy||saving||!online} className="rounded-xl w-full bg-teal-300 text-slate-950 font-bold p-4 disabled:opacity-40" onClick={()=>output(true)}>{!online?'Counter offline':busy||saving?t('Preparing…','तैयार हो रहा है…'):t('Send '+count+' photos to shop',count+' फोटो दुकान पर भेजें')}</button>
+      <button type="button" disabled={(active&&!approved)||before||loading} className="rounded-xl border border-slate-600 w-full p-3 text-sm disabled:opacity-40" onClick={()=>output(false)}>{t('Download A4 PDF','A4 PDF डाउनलोड करें')}</button>
+      <button type="button" disabled={(active&&!approved)||before||loading||busy||saving||!online} className="rounded-xl w-full bg-teal-300 text-slate-950 font-bold p-4 disabled:opacity-40" onClick={()=>output(true)}>{!online?'Counter offline':busy||saving?t('Preparing…','तैयार हो रहा है…'):t('Send '+count+' photos to shop',count+' फोटो दुकान पर भेजें')}</button>
     </>}
-    <p className="text-xs text-slate-400">{t('Your photo stays on this device until you send the finished PDF to the shop.','भेजने पर केवल तैयार PDF दुकान पर जाएगी।')}</p>
+    <p className="text-xs text-slate-400">{t('Local edits stay on this device. Only the online button sends a photo to OpenAI. The shop receives your PDF when you choose Send.','ऑनलाइन विकल्प से फोटो OpenAI को जाएगी। भेजने पर PDF दुकान को मिलेगी।')}</p>
   </fieldset>
 }
