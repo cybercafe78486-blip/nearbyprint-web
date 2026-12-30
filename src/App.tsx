@@ -2078,14 +2078,16 @@ const refreshStatus = async () => {
             <button className="bg-teal-300 text-slate-950 font-semibold rounded-xl px-4 py-3 text-sm hover:bg-teal-200" onClick={()=>setShowPhotoPrint(true)}>Passport studio ↗</button>
           </header>
           <details className="mt-3 text-sm">
-            <summary className="cursor-pointer text-teal-200">OpenAI portrait · approve one customer</summary>
+            <summary className="cursor-pointer text-teal-200">Online portrait editing · approve one customer</summary>
             <p className="my-2">Paid API edit. Issue a private QR before the customer selects a portrait. A new QR replaces the previous unused approval.</p>
             <button className="rounded-lg border p-2" onClick={async()=>{
               setTicket('')
               try{
                 const site=PERMANENT_PUBLIC_URL
                 const status=await fetch(site+'/api/portrait?shop='+encodeURIComponent(shop))
-                if(!status.ok || !(await status.json()).enabled)throw Error()
+                if(!status.ok)throw Error()
+                const {enabled,photoroom}=await status.json()
+                if(!enabled && !photoroom)throw Error()
                 const {data,error}=await supabase.rpc('issue_portrait_code',{shop_ref:shop})
                 if(error || !data)throw Error()
                 setTicket(data)
