@@ -1,3 +1,4 @@
+import {sheetLayout} from './lib/sheetLayout'
 import {enhancePortrait, type Spot} from './lib/portrait'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {buildPdfFromCanvases} from './lib/pdfBuilder'
@@ -9,8 +10,8 @@ async function decode(blob: Blob) {
   finally {URL.revokeObjectURL(url)}
 }
 
-export default function PassportSheet({count,hindi,busy,online,send}:{
-  count:number; online:boolean; hindi:boolean; busy:boolean; send:(pdf:Blob)=>Promise<void>
+export default function PassportSheet({count,strip,guide,hindi,busy,online,send}:{
+  count:number; strip:boolean; guide:React.RefObject<HTMLCanvasElement | null>; online:boolean; hindi:boolean; busy:boolean; send:(pdf:Blob)=>Promise<void>
 }) {
   const [photo,setPhoto]=useState<HTMLImageElement>()
   const [white,setWhite]=useState<HTMLImageElement>()
@@ -31,6 +32,26 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
   const generation=useRef(0)
   const revision=useRef(0)
   const t=(en:string,hi:string)=>hindi?hi:en
+  const layout=sheetLayout(count,strip)
+  function drawSheet(canvas:HTMLCanvasElement,portrait:HTMLCanvasElement|null){
+    const ctx=canvas.getContext('2d')!
+    ctx.setTransform(canvas.width/210,0,0,canvas.height/297,0,0)
+    ctx.fillStyle='white';ctx.fillRect(0,0,210,297)
+    const {width,height,boxes,single}=layout
+    ctx.imageSmoothingQuality='high'
+    ctx.lineWidth=single?.4:.1
+    ctx.strokeStyle=single?'#000':'#999'
+    ctx.setLineDash(single?[]:[1,1])
+    for(const {left,top} of boxes){
+      if(portrait)ctx.drawImage(portrait,left,top,width,height)
+      else{
+        ctx.fillStyle='#dbe6f1';ctx.fillRect(left,top,width,height)
+        ctx.fillStyle='#859bb5';ctx.beginPath();ctx.arc(left+width/2,top+height*.36,width*.23,0,2*Math.PI);ctx.fill()
+        ctx.beginPath();ctx.ellipse(left+width/2,top+height*.96,width*.43,height*.33,0,Math.PI,2*Math.PI);ctx.fill()
+      }
+      ctx.strokeRect(left,top,width,height)
+    }
+  }
   const source=!before && cut && white ? white : photo
   useEffect(()=>()=>{generation.current++},[])
   async function choose(file:File){
@@ -67,7 +88,7 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
   useLayoutEffect(()=>{
     revision.current++
     const view=preview.current
-    if(!view||!source)return
+    if(!view||!source){if(guide.current)drawSheet(guide.current,null);return}
     const ctx=view.getContext('2d')!
     const width=Math.min(source.width,source.height*35/45)*100/zoom
     const height=width*45/35
@@ -79,7 +100,8 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
       enhancePortrait(frame.data,view.width,view.height,level,clean,spots)
       ctx.putImageData(frame,0,0)
     }
-  },[source,level,clean,before,spots,x,y,zoom,count])
+    if(guide.current)drawSheet(guide.current,view)
+  },[source,level,clean,before,spots,x,y,zoom,count,strip,guide])
   async function output(upload:boolean){
     if(before||!source||loading||busy||saving||!preview.current)return
     const id=generation.current, version=revision.current
@@ -87,15 +109,7 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
     try{
       const canvas=document.createElement('canvas')
       canvas.width=2480;canvas.height=3508
-      const ctx=canvas.getContext('2d')!
-      ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height)
-      ctx.scale(canvas.width/210,canvas.height/297)
-      const cols=count/2
-      for(let i=0;i<count;i++){
-        const left=(210-(cols*38-3))/2+(i%cols)*38,top=10+Math.floor(i/cols)*48
-        ctx.drawImage(preview.current,left,top,35,45)
-        ctx.lineWidth=.1;ctx.strokeStyle='#999';ctx.setLineDash([1,1]);ctx.strokeRect(left,top,35,45)
-      }
+      drawSheet(canvas,preview.current)
       const pdf=await buildPdfFromCanvases([{canvas,widthPt:210*72/25.4,heightPt:297*72/25.4,quality:.98}])
       if(id!==generation.current||version!==revision.current)return
       if(upload)await send(pdf)
@@ -126,7 +140,7 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
         <button type="button" className="text-teal-300 py-2" aria-pressed={before} onClick={()=>{setBefore(!before);setBrush(false)}}>{before?t('Back to edits','सुधार देखें'):t('Compare original','मूल फोटो देखें')}</button>
       </div>
       <div className={brush?'block':'flex gap-4 items-center'}>
-        <canvas ref={preview} width={413} height={531} aria-label="35 × 45 mm preview" className={(brush?'w-full max-w-[413px] mx-auto cursor-crosshair':'w-1/2')+' rounded-lg ring-1 ring-white/30'}
+        <canvas ref={preview} width={413} height={531} aria-label="Portrait preview" className={(brush?'w-full max-w-[413px] mx-auto cursor-crosshair':'w-1/2')+' rounded-lg ring-1 ring-white/30'}
           onClick={e=>{
             if(!brush||before||saving||busy)return
             const r=e.currentTarget.getBoundingClientRect()
@@ -152,7 +166,7 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
         </div>
         <p className="text-xs text-slate-400">{brush?t('Tap a small spot on the photo. Changing the crop clears manual edits.','फोटो पर छोटा दाग छुएं। क्रॉप बदलने पर ये बदलाव हटेंगे।'):t('For official IDs, check the rules and keep identifying marks.','सरकारी दस्तावेज़ के लिए नियम देखें और पहचान के निशान रखें।')}</p>
       </>}
-      <p className="text-xs text-slate-300">{count} × 35 × 45 mm · A4 · 300 dpi · {t('Print at actual size','असल आकार में प्रिंट करें')}</p>
+      <p className="text-xs text-slate-300">{count} × {layout.width} × {layout.height} mm · A4 · 300 dpi · {t('Print at actual size','असल आकार में प्रिंट करें')}</p>
       <button type="button" disabled={before||loading} className="rounded-xl border border-slate-600 w-full p-3 text-sm disabled:opacity-40" onClick={()=>output(false)}>{t('Download A4 PDF','A4 PDF डाउनलोड करें')}</button>
       <button type="button" disabled={before||loading||busy||saving||!online} className="rounded-xl w-full bg-teal-300 text-slate-950 font-bold p-4 disabled:opacity-40" onClick={()=>output(true)}>{!online?'Counter offline':busy||saving?t('Preparing…','तैयार हो रहा है…'):t('Send '+count+' photos to shop',count+' फोटो दुकान पर भेजें')}</button>
     </>}

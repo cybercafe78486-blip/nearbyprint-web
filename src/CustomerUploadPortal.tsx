@@ -1,3 +1,4 @@
+import {sheetLayout} from './lib/sheetLayout'
 import { CreditCard, Files, ContactRound, Check, Printer, WandSparkles, ScanLine, SlidersHorizontal, ShieldCheck, ImagePlus } from 'lucide-react'
 import './portal.css'
 import PassportSheet from './PassportSheet'
@@ -338,7 +339,10 @@ export default function CustomerUploadPortal() {
     }
   })
   const [mode, setMode] = useState<'card' | 'doc' | 'passport'>('card')
-  const [portraits,setPortraits] = useState(4)
+  const [portraits,setPortraits] = useState(6)
+  const [strip,setStrip]=useState(true)
+  const guide=useRef<HTMLCanvasElement>(null)
+  const layout=sheetLayout(portraits,strip)
   const [cardLayout, setCardLayout] = useState<'both' | 'front_only' | 'back_only'>('both')
   const [placement, setPlacement] = useState<'top' | 'center'>('top')
   const [paperSize, setPaperSize] = useState<'A4' | 'Legal' | '4x6'>('A4')
@@ -1233,7 +1237,7 @@ export default function CustomerUploadPortal() {
       setIsSubmitting(true)
       setSubmitProgress(20)
       payloadBlob = sheet
-      fileName = 'Passport_' + portraits + '_35x45mm_A4.pdf'
+      fileName = 'Passport_' + portraits + (layout.single?'_strip_31-5x40-5mm_A4.pdf':'_35x45mm_A4.pdf')
     } else if (isCard) {
       if (!frontOriginal && !backOriginal) {
         alert(t.alertUploadCard)
@@ -1333,7 +1337,7 @@ export default function CustomerUploadPortal() {
       setSubmitProgress(90)
 
       // 3. Format customer name with metadata for desktop queue
-      const printDetailsStr = sheet ? `1 Copy · Color · A4 (portrait) · Passport × ${portraits} · Actual size` : `${copies} ${copies > 1 ? 'Copies' : 'Copy'} · ${colorMode === 'bw' ? 'B&W' : 'Color'} · ${paperSize} (${orientation})${isCard ? ' · CR80 ' + cardLayout : ' · ' + (docSides === 'single' ? '1-Sided' : 'Duplex')}`
+      const printDetailsStr = sheet ? `1 Copy · Color · A4 (portrait) · Passport × ${portraits} · ${layout.width}x${layout.height} mm · Actual size` : `${copies} ${copies > 1 ? 'Copies' : 'Copy'} · ${colorMode === 'bw' ? 'B&W' : 'Color'} · ${paperSize} (${orientation})${isCard ? ' · CR80 ' + cardLayout : ' · ' + (docSides === 'single' ? '1-Sided' : 'Duplex')}`
       const formattedCustomer = `${trimmedName} [${printDetailsStr}]`
 
       // 4. Insert row into print_jobs table (with client_session_id for anti-spam rate limiting)
@@ -1454,7 +1458,7 @@ export default function CustomerUploadPortal() {
             {([
               ['card',CreditCard,say('ID cards','पहचान पत्र'),say('Aadhaar · PAN · CR80','आधार · पैन · CR80')],
               ['doc',Files,say('Documents','दस्तावेज़'),say('PDF · Photos · Scan','PDF · फोटो · स्कैन')],
-              ['passport',ContactRound,say('Passport photos','पासपोर्ट फोटो'),say('4 or 6 photos · 35 × 45 mm','4 या 6 फोटो · 35 × 45 mm')]
+              ['passport',ContactRound,say('Passport photos','पासपोर्ट फोटो'),say('4 or 6 photos · A4','4 या 6 फोटो · A4')]
             ] as const).map(([key,Icon,title,sub])=><button key={key} type="button" aria-pressed={mode===key} disabled={isSubmitting} onClick={()=>{setMode(key);setBefore(false)}}>
               <i><Icon size={26} strokeWidth={1.7}/></i><span><strong>{title}</strong><small>{sub}</small></span>{mode===key && <Check size={16}/>}
             </button>)}
@@ -1498,9 +1502,16 @@ export default function CustomerUploadPortal() {
 
             {mode==='passport' ? <>
               <div className="sam-count">{[4,6].map(n=><button key={n} disabled={isSubmitting} aria-pressed={portraits===n} onClick={()=>setPortraits(n)}>
-                <span className="sam-mini" style={{gridTemplateColumns:'repeat('+n/2+', 1fr)'}}>{Array.from({length:n},(_,i)=><i key={i}/>)}</span>{n} {say('photos','फोटो')}
+                <span className="sam-mini" style={{gridTemplateColumns:'repeat('+sheetLayout(n,strip).cols+', 1fr)'}}>{Array.from({length:n},(_,i)=><i key={i}/>)}</span>{n} {say('photos','फोटो')}
               </button>)}</div>
-              <PassportSheet count={portraits} hindi={lang==='hi'} busy={isSubmitting} online={isShopOnline} send={handleSubmit}/>
+              {portraits===6 && <div className="mb-4 grid grid-cols-2 gap-2 text-xs">
+                {[true,false].map(one=><button type="button" key={String(one)} disabled={isSubmitting} aria-pressed={strip===one}
+                  onClick={()=>setStrip(one)} className={'p-3 rounded-xl border '+(strip===one?'bg-teal-400/10 border-teal-300 text-teal-200':'border-slate-600 text-slate-300')}>
+                  <strong className="block mb-1">{one?say('One row of 6','एक पंक्ति में 6'):say('Two rows of 3','दो पंक्तियों में 3-3')}</strong>
+                  {one?'31.5 × 40.5 mm':'35 × 45 mm'}
+                </button>)}
+              </div>}
+              <PassportSheet count={portraits} strip={strip} guide={guide} hindi={lang==='hi'} busy={isSubmitting} online={isShopOnline} send={handleSubmit}/>
             </> : <>
             {/* Card Mode Section */}
             {mode === 'card' && (
@@ -1844,8 +1855,8 @@ export default function CustomerUploadPortal() {
           <aside className="sam-panel">
           {mode==='passport'?<>
             <h2><Printer size={19}/>{say('Your photo sheet','आपकी फोटो शीट')}</h2>
-            <div className="sam-paper"><div style={{gridTemplateColumns:'repeat('+portraits/2+', 1fr)'}}>{Array.from({length:portraits},(_,i)=><span key={i}><ContactRound size={24}/></span>)}</div></div>
-            <p className="text-center text-sm text-slate-300">{portraits} × 35 × 45 mm · A4 · 300 dpi</p>
+            <canvas ref={guide} width={840} height={1188} aria-label="A4 sheet preview" className="block w-full max-w-[390px] mx-auto mb-4 bg-white rounded shadow-xl"/>
+            <p className="text-center text-sm text-slate-300">{portraits} × {layout.width} × {layout.height} mm · A4 · 300 dpi</p>
             <p className="text-center mt-3 text-xs text-slate-400">{say('Layout guide · Check your crop before sending.','लेआउट · भेजने से पहले फोटो देखें।')}</p>
           </>:<>
             <h2><WandSparkles size={19}/>{say('Scan enhancement','स्कैन सुधारें')}</h2>
