@@ -92,6 +92,9 @@ export default function DownloadPage() {
                 <Download className="h-4 w-4" />
                 {available ? `Download for Windows (${release.version})` : 'Check Windows releases'}
               </a>
+              <p className="mt-3 text-xs text-slate-600">
+                Includes unmodified SumatraPDF 3.6.1 · <a className="underline" href="https://github.com/sumatrapdfreader/sumatrapdf/archive/16c59fde8b824ab54c56f23aef910a6fdd874ad0.zip">Source code</a> · <a className="underline" href="https://github.com/cybercafe78486-blip/nearbyprint-web/tree/v0.3.0/src-tauri/Notices">Licenses</a>
+              </p>
             </div>
 
             <div className="rounded-3xl border border-black/[0.08] bg-[#f5f5f7] p-8 flex flex-col justify-between">

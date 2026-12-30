@@ -49,3 +49,7 @@ Argument order lives in one place — `sidecar_args()` in
 
 There is no placeholder anymore: the real binary ships with the source, so a
 build that cannot find it is a configuration error worth failing on.
+
+## SumatraPDF 3.6.1 redistribution
+
+See [the upstream notices](../Notices/) and [download the full corresponding source at no charge](https://github.com/sumatrapdfreader/sumatrapdf/archive/16c59fde8b824ab54c56f23aef910a6fdd874ad0.zip).

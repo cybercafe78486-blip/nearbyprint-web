@@ -1,0 +1,10 @@
+Sam Auto Print 0.3.0 for Windows x64
+SumatraPDF 3.6.1 x64 is a separate unmodified portable executable invoked through its command line.
+Copyright belongs to the SumatraPDF project authors and contributors. See AUTHORS, COPYING (GPLv3), COPYING.BSD, readme.md and mupdf-COPYING (AGPLv3). This software is supplied without warranty.
+Original package https://www.sumatrapdfreader.org/dl/rel/3.6.1/SumatraPDF-3.6.1-64.zip
+Binary SHA-256 719f689b34f47be8ca105ce8484948474dafde0e106bab599e4a89326070c3d0
+Corresponding source, including its build instructions and component licenses, available free:
+https://github.com/sumatrapdfreader/sumatrapdf/archive/16c59fde8b824ab54c56f23aef910a6fdd874ad0.zip
+https://github.com/sumatrapdfreader/sumatrapdf/tree/3.6.1rel
+MediaPipe Selfie Segmentation (Google and contributors) is distributed under Apache 2.0.
+https://github.com/google-ai-edge/mediapipe
