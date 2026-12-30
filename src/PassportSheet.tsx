@@ -27,12 +27,14 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
   const [saving,setSaving]=useState(false)
   const [error,setError]=useState('')
   const preview=useRef<HTMLCanvasElement>(null)
+  const selected=useRef<File | undefined>(undefined)
   const generation=useRef(0)
   const revision=useRef(0)
   const t=(en:string,hi:string)=>hindi?hi:en
   const source=!before && cut && white ? white : photo
   useEffect(()=>()=>{generation.current++},[])
   async function choose(file:File){
+    selected.current=file
     const id=++generation.current
     setPhoto(undefined);setWhite(undefined);setCut(true);setLevel(78);setClean(true);setBefore(false);setBrush(false);setSpots([])
     setZoom(100);setX(50);setY(50);setError('');setLoading(true)
@@ -43,7 +45,16 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
       setPhoto(img)
       try {
         const {cutout}=await import('./lib/cutout')
-        const result=await Promise.race([cutout(img),new Promise<never>((_,reject)=>setTimeout(reject,25000))])
+        const run=async()=>{
+          let timer:number|undefined
+          try{return await Promise.race([cutout(img),new Promise<never>((_,reject)=>{
+            timer=window.setTimeout(()=>reject(Error('Timeout')),40000)
+          })])}finally{window.clearTimeout(timer)}
+        }
+        const result=await run().catch(async err=>{
+          if(id!==generation.current || ['Missing mask','Timeout'].includes(err?.message))throw err
+          return run()
+        })
         const cleaned=await decode(result)
         if(id===generation.current)setWhite(cleaned)
       } catch {
@@ -108,6 +119,7 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
     </label>
     {loading && <p role="status" className="text-sm text-teal-300">{t('Preparing your photo locally…','फोटो आपके डिवाइस पर तैयार हो रही है…')}</p>}
     {error && <p role="alert" className="text-amber-300 text-sm">{error}</p>}
+    {photo && !white && !loading && selected.current && <button type="button" className="text-teal-200 text-sm" onClick={()=>{if(selected.current)void choose(selected.current)}}>{t('Retry background removal and reset edits','बैकग्राउंड फिर हटाएं और बदलाव रीसेट करें')}</button>}
     {photo && <>
       <div className="flex justify-between items-center text-sm">
         <strong>{before?t('Original','मूल फोटो'):t('Print preview','प्रिंट प्रीव्यू')}</strong>
