@@ -12,6 +12,14 @@ export async function cutout(image: HTMLImageElement): Promise<Blob> {
   let complete = false
   model.onResults(result => {
     ctx.drawImage(result.segmentationMask,0,0,input.width,input.height)
+    const sample=document.createElement('canvas')
+    sample.width=sample.height=32
+    const small=sample.getContext('2d')!
+    small.drawImage(output,0,0,32,32)
+    const mask=small.getImageData(0,0,32,32).data
+    let subject=0
+    for(let i=3;i<mask.length;i+=4) if(mask[i]>128)subject++
+    if(subject<30)return
     ctx.globalCompositeOperation = 'source-in'
     ctx.drawImage(input,0,0)
     ctx.globalCompositeOperation = 'destination-over'

@@ -1,3 +1,4 @@
+import {enhancePortrait, type Spot} from './lib/portrait'
 import {useEffect,useLayoutEffect,useRef,useState} from 'react'
 import {buildPdfFromCanvases} from './lib/pdfBuilder'
 
@@ -14,7 +15,11 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
   const [photo,setPhoto]=useState<HTMLImageElement>()
   const [white,setWhite]=useState<HTMLImageElement>()
   const [cut,setCut]=useState(true)
-  const [light,setLight]=useState(true)
+  const [level,setLevel]=useState(78)
+  const [clean,setClean]=useState(true)
+  const [before,setBefore]=useState(false)
+  const [brush,setBrush]=useState(false)
+  const [spots,setSpots]=useState<Spot[]>([])
   const [zoom,setZoom]=useState(100)
   const [x,setX]=useState(50)
   const [y,setY]=useState(50)
@@ -25,11 +30,11 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
   const generation=useRef(0)
   const revision=useRef(0)
   const t=(en:string,hi:string)=>hindi?hi:en
-  const source=cut && white ? white : photo
+  const source=!before && cut && white ? white : photo
   useEffect(()=>()=>{generation.current++},[])
   async function choose(file:File){
     const id=++generation.current
-    setPhoto(undefined);setWhite(undefined);setCut(true);setLight(true)
+    setPhoto(undefined);setWhite(undefined);setCut(true);setLevel(78);setClean(true);setBefore(false);setBrush(false);setSpots([])
     setZoom(100);setX(50);setY(50);setError('');setLoading(true)
     try{
       if (!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>20*1024*1024) throw Error()
@@ -56,12 +61,16 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
     const width=Math.min(source.width,source.height*35/45)*100/zoom
     const height=width*45/35
     ctx.fillStyle='white';ctx.fillRect(0,0,view.width,view.height)
-    ctx.filter=light?'brightness(104%) contrast(103%)':'none'
+    ctx.imageSmoothingQuality='high'
     ctx.drawImage(source,(source.width-width)*x/100,(source.height-height)*y/100,width,height,0,0,view.width,view.height)
-    ctx.filter='none'
-  },[source,light,x,y,zoom,count])
+    if(!before && (level || clean || spots.length)){
+      const frame=ctx.getImageData(0,0,view.width,view.height)
+      enhancePortrait(frame.data,view.width,view.height,level,clean,spots)
+      ctx.putImageData(frame,0,0)
+    }
+  },[source,level,clean,before,spots,x,y,zoom,count])
   async function output(upload:boolean){
-    if(!source||loading||busy||saving||!preview.current)return
+    if(before||!source||loading||busy||saving||!preview.current)return
     const id=generation.current, version=revision.current
     setSaving(true)
     try{
@@ -88,6 +97,10 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
     finally{setSaving(false)}
   }
   return <fieldset disabled={busy||saving} className="space-y-4 min-w-0">
+    <div className="rounded-xl border border-teal-400/25 bg-teal-400/5 px-4 py-3">
+      <strong className="text-sm text-teal-200">{t('Auto portrait enhancement','ऑटो फोटो सुधार')}</strong>
+      <p className="mt-1 text-xs text-slate-300">{t('White background · Adaptive lighting · Small spot cleanup','सफेद बैकग्राउंड · चेहरे पर रोशनी · छोटे दाग साफ़')}</p>
+    </div>
     <label className="relative block cursor-pointer rounded-xl border border-dashed border-teal-400 bg-teal-400/5 p-5 text-center text-teal-200 font-bold focus-within:ring-2">
       {photo?t('Change portrait','फोटो बदलें'):t('Choose a portrait','अपनी फोटो चुनें')}
       <span className="block text-xs text-slate-400 mt-1">JPG · PNG · WebP · 20 MB</span>
@@ -96,19 +109,40 @@ export default function PassportSheet({count,hindi,busy,online,send}:{
     {loading && <p role="status" className="text-sm text-teal-300">{t('Preparing your photo locally…','फोटो आपके डिवाइस पर तैयार हो रही है…')}</p>}
     {error && <p role="alert" className="text-amber-300 text-sm">{error}</p>}
     {photo && <>
-      <div className="flex gap-4 items-center">
-        <canvas ref={preview} width={413} height={531} aria-label="35 × 45 mm preview" className="w-2/5 rounded-lg ring-1 ring-white/30"/>
-        <div className="flex-1 space-y-3 text-xs min-w-0">
-          {([[t('Zoom','ज़ूम'),zoom,setZoom],[t('Horizontal','दाएं-बाएं'),x,setX],[t('Vertical','ऊपर-नीचे'),y,setY]] as const).map(([label,v,set],i)=><label className="block" key={i}>{label}<input className="block mt-1 w-full accent-teal-300" type="range" min={i?0:100} max={i?100:220} value={v} onChange={e=>set(+e.target.value)}/></label>)}
+      <div className="flex justify-between items-center text-sm">
+        <strong>{before?t('Original','मूल फोटो'):t('Print preview','प्रिंट प्रीव्यू')}</strong>
+        <button type="button" className="text-teal-300 py-2" aria-pressed={before} onClick={()=>{setBefore(!before);setBrush(false)}}>{before?t('Back to edits','सुधार देखें'):t('Compare original','मूल फोटो देखें')}</button>
+      </div>
+      <div className={brush?'block':'flex gap-4 items-center'}>
+        <canvas ref={preview} width={413} height={531} aria-label="35 × 45 mm preview" className={(brush?'w-full max-w-[413px] mx-auto cursor-crosshair':'w-1/2')+' rounded-lg ring-1 ring-white/30'}
+          onClick={e=>{
+            if(!brush||before||saving||busy)return
+            const r=e.currentTarget.getBoundingClientRect()
+            const point={x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height}
+            setSpots(prev=>[...prev.slice(-49),point])
+          }}/>
+        <div hidden={brush} className="flex-1 space-y-3 text-xs min-w-0">
+          {([[t('Zoom','ज़ूम'),zoom,setZoom],[t('Horizontal','दाएं-बाएं'),x,setX],[t('Vertical','ऊपर-नीचे'),y,setY]] as const).map(([label,v,set],i)=><label className="block" key={i}>{label}<input className="block mt-1 w-full accent-teal-300" type="range" min={i?0:100} max={i?100:220} value={v} onChange={e=>{setSpots([]);set(+e.target.value)}}/></label>)}
         </div>
       </div>
-      <div className="flex flex-wrap gap-3 text-sm">
-        {white && <label><input type="checkbox" checked={cut} onChange={e=>setCut(e.target.checked)}/> {t('White background','सफेद बैकग्राउंड')}</label>}
-        <label><input type="checkbox" checked={light} onChange={e=>setLight(e.target.checked)}/> {t('Enhance lighting','रोशनी सुधारें')}</label>
-      </div>
+      {before ? <p className="text-xs text-amber-200">{t('Return to edits to save or send.','सेव या भेजने के लिए सुधार पर वापस जाएं।')}</p> : <>
+        <label className="block text-sm">{t('Face brightness','चेहरे की रोशनी')}<output className="float-right text-teal-200">{level}%</output>
+          <input type="range" min="0" max="100" value={level} onChange={e=>setLevel(+e.target.value)}/>
+        </label>
+        <div className="flex flex-wrap gap-3 text-sm">
+          {white && <label><input type="checkbox" checked={cut} onChange={e=>setCut(e.target.checked)}/> {t('White background','सफेद बैकग्राउंड')}</label>}
+          <label><input type="checkbox" checked={clean} onChange={e=>setClean(e.target.checked)}/> {t('Reduce dark spots','छोटे दाग हटाएं')}</label>
+        </div>
+        <div className="flex flex-wrap gap-3 text-sm text-teal-200">
+          <button type="button" disabled={loading} aria-pressed={brush} onClick={()=>setBrush(!brush)}>{brush?t('Done','पूरा हुआ'):t('Tap to retouch','दाग पर टैप करें')}</button>
+          {!!spots.length && <button type="button" onClick={()=>setSpots(s=>s.slice(0,-1))}>{t('Undo spot','पिछला बदलाव हटाएं')}</button>}
+          <button type="button" className="ml-auto" onClick={()=>{setLevel(0);setClean(false);setCut(false);setSpots([]);setBrush(false)}}>{t('Use original','मूल फोटो रखें')}</button>
+        </div>
+        <p className="text-xs text-slate-400">{brush?t('Tap a small spot on the photo. Changing the crop clears manual edits.','फोटो पर छोटा दाग छुएं। क्रॉप बदलने पर ये बदलाव हटेंगे।'):t('For official IDs, check the rules and keep identifying marks.','सरकारी दस्तावेज़ के लिए नियम देखें और पहचान के निशान रखें।')}</p>
+      </>}
       <p className="text-xs text-slate-300">{count} × 35 × 45 mm · A4 · 300 dpi · {t('Print at actual size','असल आकार में प्रिंट करें')}</p>
-      <button type="button" disabled={loading} className="rounded-xl border border-slate-600 w-full p-3 text-sm disabled:opacity-40" onClick={()=>output(false)}>{t('Download A4 PDF','A4 PDF डाउनलोड करें')}</button>
-      <button type="button" disabled={loading||busy||saving||!online} className="rounded-xl w-full bg-teal-300 text-slate-950 font-bold p-4 disabled:opacity-40" onClick={()=>output(true)}>{!online?'Counter offline':busy||saving?t('Preparing…','तैयार हो रहा है…'):t('Send '+count+' photos to shop',count+' फोटो दुकान पर भेजें')}</button>
+      <button type="button" disabled={before||loading} className="rounded-xl border border-slate-600 w-full p-3 text-sm disabled:opacity-40" onClick={()=>output(false)}>{t('Download A4 PDF','A4 PDF डाउनलोड करें')}</button>
+      <button type="button" disabled={before||loading||busy||saving||!online} className="rounded-xl w-full bg-teal-300 text-slate-950 font-bold p-4 disabled:opacity-40" onClick={()=>output(true)}>{!online?'Counter offline':busy||saving?t('Preparing…','तैयार हो रहा है…'):t('Send '+count+' photos to shop',count+' फोटो दुकान पर भेजें')}</button>
     </>}
     <p className="text-xs text-slate-400">{t('Your photo stays on this device until you send the finished PDF to the shop.','भेजने पर केवल तैयार PDF दुकान पर जाएगी।')}</p>
   </fieldset>
