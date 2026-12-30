@@ -1,6 +1,7 @@
-export async function cutout(image: HTMLImageElement): Promise<Blob> {
+import {refineMask} from './polish'
+export async function cutout(image: HTMLImageElement,transparent=false): Promise<Blob> {
   const { SelfieSegmentation } = await import('@mediapipe/selfie_segmentation')
-  const model = new SelfieSegmentation({locateFile: name => '/mediapipe/selfie_segmentation/' + name})
+  const model = new SelfieSegmentation({locateFile: name => '/mediapipe/'+(name.startsWith('face_detection')?'face_detection':'selfie_segmentation')+'/'+name})
   model.setOptions({modelSelection: 0})
   const input = document.createElement('canvas')
   const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight))
@@ -20,8 +21,15 @@ export async function cutout(image: HTMLImageElement): Promise<Blob> {
     let subject=0
     for(let i=3;i<mask.length;i+=4) if(mask[i]>128)subject++
     if(subject<30)return
+    if(transparent){
+      const matte=ctx.getImageData(0,0,input.width,input.height)
+      const rgb=input.getContext('2d')!.getImageData(0,0,input.width,input.height)
+      refineMask(matte.data,rgb.data,input.width,input.height)
+      ctx.putImageData(matte,0,0)
+    }
     ctx.globalCompositeOperation = 'source-in'
     ctx.drawImage(input,0,0)
+    if(transparent){complete=true;return}
     ctx.globalCompositeOperation = 'destination-over'
     ctx.fillStyle = 'white'
     ctx.fillRect(0,0,input.width,input.height)
