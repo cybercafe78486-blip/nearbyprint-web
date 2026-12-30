@@ -1,3 +1,6 @@
+import { CreditCard, Files, ContactRound, Check, Printer, WandSparkles, ScanLine, SlidersHorizontal, ShieldCheck, ImagePlus } from 'lucide-react'
+import './portal.css'
+import PassportSheet from './PassportSheet'
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, ShopRecord, isShopLive } from './supabaseClient'
 import { Point2D, detectCardCorners, warpPerspectiveTransform } from './lib/cardDetector'
@@ -153,7 +156,7 @@ const I18N = {
 // Adobe Scan Illumination Normalization & Photo-Safe Filter
 // Preserves faces/photos on ID cards & documents while lifting shadows
 // -------------------------------------------------------------
-function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'color' | 'original') {
+function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'color' | 'original', shadows: number, sharp: number, exposure: number) {
   if (filterType === 'original') return
   const ctx = canvas.getContext('2d')
   if (!ctx) return
@@ -205,11 +208,15 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
       // on paper while keeping faces/photos smooth and natural
       const bgTarget = 242
       const normScale = Math.min(2.35, Math.max(0.9, bgTarget / Math.max(55, localMean)))
-      const liftFactor = 0.22 + 0.78 * normScale
+      const liftFactor = (1 + (normScale - 1) * shadows / 100) * (1 + exposure / 100)
+      const pos = gRow + x
+      const edge = x && y && x < w-1 && y < h-1 ?
+        g - (gray[pos-1]+gray[pos+1]+gray[pos-w]+gray[pos+w])/4 : 0
+      const detail = Math.abs(edge)<3 ? 0 : Math.max(-28,Math.min(28,edge * sharp / 45))
 
       if (filterType === 'bw') {
         // Shadow-free Crisp B&W: lifts shadowed paper to white while preserving photo/face shading
-        const lifted = Math.min(255, g * liftFactor)
+        const lifted = Math.min(255, g * liftFactor + detail)
         // Levels stretch so shadowed paper becomes clean white and text stays crisp black
         const val = Math.max(0, Math.min(255, Math.round(((lifted - 18) * 255) / 208)))
         data[idx] = val
@@ -217,9 +224,9 @@ function applyAdobeScanFilter(canvas: HTMLCanvasElement, filterType: 'bw' | 'col
         data[idx + 2] = val
       } else if (filterType === 'color') {
         // Shadow-free Magic Color: removes dark shadows & whitens paper while keeping colors natural
-        const rVal = Math.max(0, Math.min(255, Math.round(((data[idx] * liftFactor - 12) * 255) / 225)))
-        const gVal = Math.max(0, Math.min(255, Math.round(((data[idx + 1] * liftFactor - 12) * 255) / 225)))
-        const bVal = Math.max(0, Math.min(255, Math.round(((data[idx + 2] * liftFactor - 12) * 255) / 225)))
+        const rVal = Math.max(0, Math.min(255, Math.round(((data[idx] * liftFactor + detail - 12) * 255) / 225)))
+        const gVal = Math.max(0, Math.min(255, Math.round(((data[idx + 1] * liftFactor + detail - 12) * 255) / 225)))
+        const bVal = Math.max(0, Math.min(255, Math.round(((data[idx + 2] * liftFactor + detail - 12) * 255) / 225)))
         data[idx] = rVal
         data[idx + 1] = gVal
         data[idx + 2] = bVal
@@ -330,7 +337,8 @@ export default function CustomerUploadPortal() {
       return `Customer #${Math.floor(1000 + Math.random() * 9000)}`
     }
   })
-  const [mode, setMode] = useState<'card' | 'doc'>('card')
+  const [mode, setMode] = useState<'card' | 'doc' | 'passport'>('card')
+  const [portraits,setPortraits] = useState(4)
   const [cardLayout, setCardLayout] = useState<'both' | 'front_only' | 'back_only'>('both')
   const [placement, setPlacement] = useState<'top' | 'center'>('top')
   const [paperSize, setPaperSize] = useState<'A4' | 'Legal' | '4x6'>('A4')
@@ -338,6 +346,11 @@ export default function CustomerUploadPortal() {
   const [docSides, setDocSides] = useState<'single' | 'double'>('single')
   const [copies, setCopies] = useState<number>(1)
   const [colorMode, setColorMode] = useState<'bw' | 'color'>('bw')
+  const [shadows,setShadows]=useState(78)
+  const [sharp,setSharp]=useState(38)
+  const [exposure,setExposure]=useState(0)
+  const [before,setBefore]=useState(false)
+  const docToken=useRef(0)
   const [docFilter, setDocFilter] = useState<'bw' | 'color' | 'original'>('bw')
 
   // Document mode state
@@ -364,6 +377,7 @@ export default function CustomerUploadPortal() {
     shop: string
   } | null>(null)
 
+  useEffect(()=>()=>{if(docImageObj?.src.startsWith('blob:'))URL.revokeObjectURL(docImageObj.src)},[docImageObj])
   // Canvas Ref for A4 live preview
   const a4CanvasRef = useRef<HTMLCanvasElement>(null)
   const frontInputRef = useRef<HTMLInputElement>(null)
@@ -394,31 +408,37 @@ export default function CustomerUploadPortal() {
     ctx.rotate((rotation * Math.PI) / 180)
     ctx.drawImage(orig, -w / 2, -h / 2)
 
-    applyAdobeScanFilter(canvas, filter)
+    applyAdobeScanFilter(canvas, filter, shadows, sharp, exposure)
 
     const resImg = new Image()
     resImg.onload = () => onDone(resImg)
     resImg.src = canvas.toDataURL('image/jpeg', 0.95)
-  }, [])
+  }, [shadows,sharp,exposure])
 
   // Re-process when filter changes (yield briefly so UI/modal paints first)
   useEffect(() => {
+    let current=true
+    setFrontProcessed(null)
     if (!frontOriginal) return
     const timer = setTimeout(() => {
-      processCard(frontOriginal, frontRotation, docFilter, setFrontProcessed)
+      processCard(frontOriginal, frontRotation, docFilter, image=>{if(current)setFrontProcessed(image)})
     }, 60)
-    return () => clearTimeout(timer)
+    return () => {current=false; clearTimeout(timer)}
   }, [frontOriginal, frontRotation, docFilter, processCard])
 
   useEffect(() => {
+    let current=true
+    setBackProcessed(null)
     if (!backOriginal) return
     const timer = setTimeout(() => {
-      processCard(backOriginal, backRotation, docFilter, setBackProcessed)
+      processCard(backOriginal, backRotation, docFilter, image=>{if(current)setBackProcessed(image)})
     }, 60)
-    return () => clearTimeout(timer)
+    return () => {current=false; clearTimeout(timer)}
   }, [backOriginal, backRotation, docFilter, processCard])
 
   useEffect(() => {
+    let current=true
+    setDocProcessed(null)
     if (!docImageObj) {
       setDocProcessed(null)
       return
@@ -430,11 +450,12 @@ export default function CustomerUploadPortal() {
     }
     const timer = setTimeout(() => {
       processCard(docImageObj, 0, docFilter, img => {
+        if (!current) return
         setDocProcessed(img)
         setDocPreviewUrl(img.src)
       })
     }, 60)
-    return () => clearTimeout(timer)
+    return () => {current=false; clearTimeout(timer)}
   }, [docImageObj, docFilter, processCard])
 
   // Helper for round rectangles on canvas
@@ -1076,13 +1097,19 @@ export default function CustomerUploadPortal() {
       e.target.value = ''
       return
     }
+    const token=++docToken.current
+    setBefore(false)
+    setDocImageObj(null)
+    setDocProcessed(null)
+    setDocPreviewUrl('')
     setSelectedDocFile(file)
 
     if (file.type.startsWith('image/')) {
       const objectUrl = URL.createObjectURL(file)
       const img = new Image()
       img.onload = () => {
-        const maxD = 1800
+        if(token!==docToken.current){URL.revokeObjectURL(objectUrl);return}
+        const maxD = 2600
         if (img.width > maxD || img.height > maxD) {
           const s = maxD / Math.max(img.width, img.height)
           const dc = document.createElement('canvas')
@@ -1093,6 +1120,7 @@ export default function CustomerUploadPortal() {
           URL.revokeObjectURL(objectUrl)
           const scaledImg = new Image()
           scaledImg.onload = () => {
+            if(token!==docToken.current)return
             setDocImageObj(scaledImg)
             setDocPreviewUrl(scaledDataUrl)
           }
@@ -1103,6 +1131,7 @@ export default function CustomerUploadPortal() {
         }
       }
       img.onerror = () => {
+        if(token===docToken.current){setSelectedDocFile(null);alert('Unable to read this image.')}
         URL.revokeObjectURL(objectUrl)
       }
       img.src = objectUrl
@@ -1186,7 +1215,10 @@ export default function CustomerUploadPortal() {
   // -------------------------------------------------------------
   // Submit Print Job directly to Supabase Cloud
   // -------------------------------------------------------------
-  const handleSubmit = async () => {
+  const rendering=mode==='doc' ? !!selectedDocFile?.type.startsWith('image/') && !docProcessed :
+    mode==='card' && (!!frontOriginal && !frontProcessed || !!backOriginal && !backProcessed)
+  const handleSubmit = async (sheet?: Blob) => {
+    if (!isShopOnline || rendering || isSubmitting || (mode === 'passport' && !sheet)) return
     const trimmedName = customerName.trim()
     if (!trimmedName) {
       alert(t.alertEnterName)
@@ -1197,7 +1229,12 @@ export default function CustomerUploadPortal() {
     let fileName: string
     const isCard = mode === 'card'
 
-    if (isCard) {
+    if (sheet) {
+      setIsSubmitting(true)
+      setSubmitProgress(20)
+      payloadBlob = sheet
+      fileName = 'Passport_' + portraits + '_35x45mm_A4.pdf'
+    } else if (isCard) {
       if (!frontOriginal && !backOriginal) {
         alert(t.alertUploadCard)
         return
@@ -1296,7 +1333,7 @@ export default function CustomerUploadPortal() {
       setSubmitProgress(90)
 
       // 3. Format customer name with metadata for desktop queue
-      const printDetailsStr = `${copies} ${copies > 1 ? 'Copies' : 'Copy'} · ${colorMode === 'bw' ? 'B&W' : 'Color'} · ${paperSize} (${orientation})${isCard ? ' · CR80 ' + cardLayout : ' · ' + (docSides === 'single' ? '1-Sided' : 'Duplex')}`
+      const printDetailsStr = sheet ? `1 Copy · Color · A4 (portrait) · Passport × ${portraits} · Actual size` : `${copies} ${copies > 1 ? 'Copies' : 'Copy'} · ${colorMode === 'bw' ? 'B&W' : 'Color'} · ${paperSize} (${orientation})${isCard ? ' · CR80 ' + cardLayout : ' · ' + (docSides === 'single' ? '1-Sided' : 'Duplex')}`
       const formattedCustomer = `${trimmedName} [${printDetailsStr}]`
 
       // 4. Insert row into print_jobs table (with client_session_id for anti-spam rate limiting)
@@ -1347,7 +1384,7 @@ export default function CustomerUploadPortal() {
   }
 
   const resetForm = () => {
-    setSelectedDocFile(null)
+    docToken.current++; setSelectedDocFile(null)
     setDocImageObj(null)
     setDocPreviewUrl('')
     setFrontOriginal(null)
@@ -1358,8 +1395,9 @@ export default function CustomerUploadPortal() {
     setSubmitProgress(0)
   }
 
+  const say=(en:string,hi:string)=>lang==='hi'?hi:en
   return (
-    <div className="min-h-screen bg-[#090d16] text-[#f8fafc] font-sans antialiased pb-12 selection:bg-blue-600 selection:text-white">
+    <div className="sam-portal min-h-screen bg-[#090d16] text-[#f8fafc] font-sans antialiased pb-12 selection:bg-blue-600 selection:text-white">
       {/* Top Header */}
       <header className="bg-[#131b2e] border-b border-[#1e293b] sticky top-0 z-30 px-4 py-3 flex items-center justify-between shadow-sm">
         <div className="flex items-center gap-2.5">
@@ -1368,7 +1406,7 @@ export default function CustomerUploadPortal() {
             <div className="font-bold text-sm leading-tight text-white flex items-center gap-1.5">
               <span>{t.portalTitle}</span>
               <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-blue-500/20 text-blue-400 border border-blue-500/30 uppercase tracking-wider">
-                BETA
+                STUDIO
               </span>
             </div>
             {shopDetails && (
@@ -1405,26 +1443,26 @@ export default function CustomerUploadPortal() {
       </header>
 
       {/* Main Container */}
-      <div className="max-w-[520px] mx-auto px-4 mt-4">
-        {!isShopOnline ? (
-          <div className="bg-[#131b2e] border border-red-500/40 rounded-2xl p-6 sm:p-8 shadow-xl text-center flex flex-col items-center gap-4">
-            <div className="w-14 h-14 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center text-2xl">
-              🔒
-            </div>
-            <h2 className="text-lg font-bold text-white">Counter Offline</h2>
-            <p className="text-sm text-slate-300 leading-relaxed">
-              Shop Counter is currently Offline. Please ask the shopkeeper to open Sam Auto Print.
-            </p>
-            <button
-              type="button"
-              onClick={() => window.location.reload()}
-              className="mt-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
-            >
-              🔄 Check Again
-            </button>
+      <div className="sam-shell">
+        {!successJob ? <>
+          <div className="sam-heading">
+            <div><p>{say('SELF-SERVICE PRINTING','सेल्फ सर्विस प्रिंटिंग')}</p>
+            <h1>{say('What would you like to print?','आप क्या प्रिंट करना चाहते हैं?')}</h1></div>
+            <span><ShieldCheck size={17}/>{say('Preview before sending','भेजने से पहले देखें')}</span>
           </div>
-        ) : !successJob ? (
-          <div className="bg-[#131b2e] border border-[#1e293b] rounded-2xl p-4 sm:p-5 shadow-xl">
+          <nav className="sam-services" aria-label="Print service">
+            {([
+              ['card',CreditCard,say('ID cards','पहचान पत्र'),say('Aadhaar · PAN · CR80','आधार · पैन · CR80')],
+              ['doc',Files,say('Documents','दस्तावेज़'),say('PDF · Photos · Scan','PDF · फोटो · स्कैन')],
+              ['passport',ContactRound,say('Passport photos','पासपोर्ट फोटो'),say('4 or 6 photos · 35 × 45 mm','4 या 6 फोटो · 35 × 45 mm')]
+            ] as const).map(([key,Icon,title,sub])=><button key={key} type="button" aria-pressed={mode===key} disabled={isSubmitting} onClick={()=>{setMode(key);setBefore(false)}}>
+              <i><Icon size={26} strokeWidth={1.7}/></i><span><strong>{title}</strong><small>{sub}</small></span>{mode===key && <Check size={16}/>}
+            </button>)}
+          </nav>
+          {!isShopOnline && <div className="sam-offline">{say('Counter offline. You can still prepare photos and download a PDF.','काउंटर ऑफलाइन है। फोटो बनाएं और PDF डाउनलोड करें।')} <button onClick={()=>window.location.reload()}>{say('Check again','फिर देखें')}</button></div>}
+          <div className="sam-work">
+          <section className="sam-panel">
+            <h2><ScanLine size={19}/>{mode==='passport'?say('Portrait studio','फोटो स्टूडियो'):mode==='doc'?say('Document studio','डॉक्यूमेंट स्टूडियो'):say('Scan your ID','आईडी स्कैन करें')}</h2>
             {/* Customer Name */}
             <div className="mb-4">
               <div className="flex items-center justify-between mb-1.5">
@@ -1458,34 +1496,12 @@ export default function CustomerUploadPortal() {
               />
             </div>
 
-            {/* Mode Tabs */}
-            <div className="grid grid-cols-2 gap-1.5 bg-[#090d16] p-1 rounded-xl border border-[#1e293b] mb-4">
-              <button
-                type="button"
-                onClick={() => setMode('card')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                  mode === 'card'
-                    ? 'bg-[#131b2e] text-blue-400 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <span>🪪</span>
-                <span>{t.tabCard}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('doc')}
-                className={`py-2 px-3 rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-all ${
-                  mode === 'doc'
-                    ? 'bg-[#131b2e] text-blue-400 shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <span>📄</span>
-                <span>{t.tabDoc}</span>
-              </button>
-            </div>
-
+            {mode==='passport' ? <>
+              <div className="sam-count">{[4,6].map(n=><button key={n} disabled={isSubmitting} aria-pressed={portraits===n} onClick={()=>setPortraits(n)}>
+                <span className="sam-mini" style={{gridTemplateColumns:'repeat('+n/2+', 1fr)'}}>{Array.from({length:n},(_,i)=><i key={i}/>)}</span>{n} {say('photos','फोटो')}
+              </button>)}</div>
+              <PassportSheet count={portraits} hindi={lang==='hi'} busy={isSubmitting} online={isShopOnline} send={handleSubmit}/>
+            </> : <>
             {/* Card Mode Section */}
             {mode === 'card' && (
               <div>
@@ -1724,7 +1740,7 @@ export default function CustomerUploadPortal() {
                 {!selectedDocFile ? (
                   <div
                     onClick={() => docInputRef.current?.click()}
-                    className="border-2 border-dashed border-[#1e293b] hover:border-blue-500 rounded-xl p-7 text-center bg-[#090d16] cursor-pointer mb-4 transition-colors"
+                    className="sam-drop border-2 border-dashed border-[#1e293b] hover:border-blue-500 rounded-xl p-7 text-center bg-[#090d16] cursor-pointer mb-4 transition-colors"
                   >
                     <input
                       ref={docInputRef}
@@ -1733,7 +1749,7 @@ export default function CustomerUploadPortal() {
                       onChange={handleDocFile}
                       className="hidden"
                     />
-                    <div className="text-3xl mb-1">📁</div>
+                    <div className="mb-3"><ImagePlus className="mx-auto text-teal-300" size={38}/></div>
                     <div className="text-sm font-semibold text-slate-200">{t.uploadDocTitle}</div>
                     <div className="text-xs text-slate-500 mt-0.5">{t.uploadDocSub}</div>
                   </div>
@@ -1773,7 +1789,7 @@ export default function CustomerUploadPortal() {
                       <button
                         type="button"
                         onClick={() => {
-                          setSelectedDocFile(null)
+                          docToken.current++; setSelectedDocFile(null)
                           setDocImageObj(null)
                           setDocPreviewUrl('')
                         }}
@@ -1818,6 +1834,22 @@ export default function CustomerUploadPortal() {
               </div>
             )}
 
+            {mode==='doc' && docImageObj && <div className="sam-compare">
+              <div><strong>{say('Scan preview','स्कैन प्रीव्यू')}</strong><button aria-pressed={before} onClick={()=>setBefore(!before)}>{before?say('Show enhanced','सुधार देखें'):say('Show original','असली देखें')}</button></div>
+              <img src={before?docImageObj.src:docPreviewUrl} alt={before?'Original':'Enhanced scan'}/>
+              <small>{before?say('Original','असली'):rendering?say('Processing…','तैयार हो रहा है…'):say('Print preview','प्रिंट प्रीव्यू')} · {docImageObj.width} × {docImageObj.height} px</small>
+            </div>}
+            </>}
+          </section>
+          <aside className="sam-panel">
+          {mode==='passport'?<>
+            <h2><Printer size={19}/>{say('Your photo sheet','आपकी फोटो शीट')}</h2>
+            <div className="sam-paper"><div style={{gridTemplateColumns:'repeat('+portraits/2+', 1fr)'}}>{Array.from({length:portraits},(_,i)=><span key={i}><ContactRound size={24}/></span>)}</div></div>
+            <p className="text-center text-sm text-slate-300">{portraits} × 35 × 45 mm · A4 · 300 dpi</p>
+            <p className="text-center mt-3 text-xs text-slate-400">{say('Layout guide · Check your crop before sending.','लेआउट · भेजने से पहले फोटो देखें।')}</p>
+          </>:<>
+            <h2><WandSparkles size={19}/>{say('Scan enhancement','स्कैन सुधारें')}</h2>
+            {mode==='doc' && selectedDocFile?.type==='application/pdf'?<p className="mb-5 text-sm text-slate-300">{say('PDF pages are sent unchanged. Scan controls are for images.','PDF मूल रूप में भेजी जाएगी। सुधार केवल फोटो के लिए हैं।')}</p>:<>
             {/* Adobe Scan Enhancement Filter */}
             <div className="bg-[#090d16] border border-[#1e293b] rounded-xl p-3 mb-4">
               <div className="flex items-center justify-between text-xs font-semibold mb-2">
@@ -1864,6 +1896,13 @@ export default function CustomerUploadPortal() {
               </div>
             </div>
 
+            <div className="sam-tune">
+              <div><SlidersHorizontal size={16}/>{say('Fine adjustments','बारीक सुधार')}<button type="button" onClick={()=>{setSharp(38);setShadows(78);setExposure(0);setDocFilter('bw');setBefore(false)}}>{say('Reset','रीसेट')}</button></div>
+              {([[say('Shadow removal','छाया हटाएं'),shadows,setShadows,0,100],[say('Text sharpness','अक्षर साफ़ करें'),sharp,setSharp,0,100],[say('Brightness','रोशनी'),exposure,setExposure,-30,30]] as const).map(([title,v,set,min,max])=><label key={title}>{title}<output>{v}</output>
+                <input type="range" value={v} min={min} max={max} onChange={e=>{if(docFilter==='original')setDocFilter('color');setBefore(false);set(+e.target.value)}}/></label>)}
+            </div>
+            </>}
+            <h2><Printer size={19}/>{say('Print settings','प्रिंट सेटिंग')}</h2>
             {/* Paper Size & Orientation */}
             <div className="grid grid-cols-2 gap-3 mb-4">
               <div>
@@ -1963,8 +2002,8 @@ export default function CustomerUploadPortal() {
             {/* Send to Printer Button */}
             <button
               type="button"
-              disabled={isSubmitting}
-              onClick={handleSubmit}
+              disabled={isSubmitting || rendering || !isShopOnline}
+              onClick={() => handleSubmit()}
               className="w-full py-3.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold text-sm rounded-xl flex items-center justify-center gap-2 shadow-lg shadow-blue-600/30 transition-all cursor-pointer"
             >
               {isSubmitting ? (
@@ -1973,16 +2012,17 @@ export default function CustomerUploadPortal() {
                   <span>{submitProgress > 50 ? t.uploadingFile : t.submitting} ({submitProgress}%)</span>
                 </>
               ) : (
-                <span>{t.submitBtn}</span>
+                <span>{rendering ? (lang==='hi'?'फोटो तैयार हो रही है…':'Enhancing image…') : !isShopOnline ? 'Counter offline' : t.submitBtn}</span>
               )}
             </button>
 
+            </>}
             {/* Footer Notice */}
             <p className="text-[11px] text-slate-400 text-center mt-3.5 leading-relaxed">
               {t.privacyFooter}
             </p>
-          </div>
-        ) : (
+          </aside></div></>
+         : (
           /* Success Screen */
           <div className="bg-[#131b2e] border border-[#1e293b] rounded-2xl p-6 text-center shadow-2xl animate-in fade-in zoom-in-95 duration-300">
             <div className="w-14 h-14 bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 rounded-full flex items-center justify-center text-2xl mx-auto mb-3 shadow-lg shadow-emerald-500/10">
